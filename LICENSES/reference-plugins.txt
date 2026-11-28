@@ -6,7 +6,6 @@ at its top. Complete copies of the upstream license texts are included here:
 - pb-tracker-sync-LICENSE.txt
 - terpinheimer-LICENSE.txt
 - odablock-sounds-LICENSE.txt
-- pb-completion-LICENSE.txt
 
 The complete dependency license texts carried by the Llama Club reference are
 also reproduced in dink-LICENSE.txt, reval-cc-LICENSE.txt,

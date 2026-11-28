@@ -29,6 +29,7 @@ dependencies {
 	devImplementation group: 'net.runelite', name: 'client', version: runeLiteVersion
 	devImplementation group: 'net.runelite', name: 'jshell', version: runeLiteVersion
 
+	testImplementation group: 'net.runelite', name: 'client', version: runeLiteVersion
 	testImplementation 'org.junit.jupiter:junit-jupiter:5.10.2'
 }
 

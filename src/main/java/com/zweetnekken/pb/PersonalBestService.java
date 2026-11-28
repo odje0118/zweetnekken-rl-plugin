@@ -1,6 +1,7 @@
 /*
  * PB profile and Adventure Log parsing adapted from the PB Tracker Sync plugin.
  * See LICENSES/pb-tracker-sync-LICENSE.txt.
+ * PB and activity-completion detection: see LICENSES/pb-completion-LICENSE.txt.
  */
 package com.zweetnekken.pb;
 
@@ -46,6 +47,19 @@ public class PersonalBestService
 	private static final String GROUP = "personalbest";
 	private static final Pattern RECORD = Pattern.compile("^Fastest (?<descriptor>.+): (?<value>-|[0-9:]+(?:\\.[0-9]+)?)$");
 	private static final Pattern TEAM = Pattern.compile("(\\d+)\\+? player", Pattern.CASE_INSENSITIVE);
+	private static final Pattern SPECIAL_ACTIVITY_KILL_COUNT = Pattern.compile(
+		"^Your (?<boss>TzTok-Jad|TzKal-Zuk|Sol Heredit|(?:The )?Corrupted Gauntlet|Gauntlet) "
+			+ "(?:kill |completion )?count is: [0-9,]+\\.?$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern SPECIAL_ACTIVITY_COMPLETION = Pattern.compile(
+		"^(?:Congratulations!?\\s*)?(?:You have )?(?:completed|defeated|killed) (?:the )?"
+			+ "(?<boss>Fortis Colosseum|Colosseum|Inferno|TzKal-Zuk|TzHaar Fight Cave|Fight Caves|"
+			+ "The Corrupted Gauntlet|Corrupted Gauntlet|Gauntlet|Sol Heredit|TzTok-Jad)\\.?$", Pattern.CASE_INSENSITIVE);
+	private static final Pattern NEW_PB_DURATION = Pattern.compile(
+		"^Duration:?\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)\\.?\\s*\\(new personal best\\)\\.?$",
+		Pattern.CASE_INSENSITIVE);
+	private static final Pattern COLOSSEUM_COMPLETION = Pattern.compile(
+		"^Wave 12 completed! Wave duration:\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)(?:\\.|\\s|$)",
+		Pattern.CASE_INSENSITIVE);
 	private static final Pattern COX_COMPLETION = Pattern.compile(
 		"Team size:\\s*(?<team>[1-9][0-9]*|Solo)\\s*(?:players?)?\\s+Duration:\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)"
 			+ "(?:\\s+Personal best:\\s*[0-9:]+(?:\\.[0-9]+)?|\\s*\\(new personal best\\))"
@@ -66,7 +80,11 @@ public class PersonalBestService
 		Pattern.CASE_INSENSITIVE);
 	private static final Pattern TOB_HARD_MODE_COMPLETION = Pattern.compile(
 		"^Wave 'The Final Challenge' \\(Hard Mode\\) complete!?$", Pattern.CASE_INSENSITIVE);
-	private static final long SOLO_COMPLETION_TIMEOUT_MILLIS = 15_000L;
+	private static final Pattern OBSERVED_ACTIVITY_DURATION = Pattern.compile(
+		"(?:Fight |Challenge |Corrupted challenge |Colosseum )?duration:?\\s*(?<time>[0-9:]+(?:\\.[0-9]+)?)"
+			+ "(?:\\.\\s*Personal best:\\s*[0-9:]+(?:\\.[0-9]+)?|\\s*\\(new personal best\\)|[.]?$)",
+		Pattern.CASE_INSENSITIVE);
+	private static final long SPECIAL_ACTIVITY_TIMEOUT_MILLIS = 15_000L;
 	private static final long RAID_COMPLETION_TIMEOUT_MILLIS = 15_000L;
 	private static final long COX_COMPLETION_CONFIRMATION_TIMEOUT_MILLIS = 5_000L;
 	private static final Set<String> DUPLICATE_KEYS = new HashSet<>(java.util.Arrays.asList(
@@ -90,23 +108,26 @@ public class PersonalBestService
 	@Inject private ConfigManager configManager;
 	@Inject private ZweetnekkenApiClient api;
 	@Inject private EventPipeline pipeline;
-	@Inject private PartyTracker parties;
 	@Inject private ZweetnekkenDataService data;
+	@Inject private PartyTracker parties;
 	private final Map<String, Double> known = new HashMap<>();
 	private volatile String status = "Nog niet gesynchroniseerd";
 	private String lastFingerprint;
 	private boolean journalLoaded;
 	private Scoreboard pendingScoreboard;
-	private String pendingDiaryActivity;
-	private long pendingDiaryActivityUntil;
+	private String pendingSpecialActivity;
+	private long pendingSpecialActivityAt;
 	private String pendingRaidActivity;
+	/** ToA uses total time; both ToB modes use completion time. */
+	private Long pendingRaidTotalDurationMillis;
+	private Long pendingTobDurationMillis;
 	private Integer pendingRaidTeamSize;
 	private Integer pendingRaidInvocation;
 	private long pendingRaidAt;
-	private Long pendingRaidTotalDurationMillis;
-	private Long pendingTobDurationMillis;
+	/** CoX's mode is confirmed by the completion-count chat line, which follows the time line. */
 	private ZweetnekkenModels.PbRecord pendingCoxCompletion;
 	private long pendingCoxCompletionAt;
+
 	private ZweetnekkenModels.PvmDiaryConfig compiledDiaryConfig;
 	private final Map<ZweetnekkenModels.PvmDiaryActivity, List<DiaryChatTemplate>> configuredDiaryMessages = new HashMap<>();
 
@@ -115,21 +136,25 @@ public class PersonalBestService
 	{
 		pendingScoreboard = null;
 		journalLoaded = false;
-		pendingDiaryActivity = null;
-		pendingRaidActivity = null;
 		pendingRaidTeamSize = null;
 		pendingRaidInvocation = null;
+		pendingSpecialActivity = null;
+		pendingRaidActivity = null;
 		pendingRaidTotalDurationMillis = null;
 		pendingTobDurationMillis = null;
+		pendingRaidAt = 0;
 		pendingCoxCompletion = null;
+		pendingCoxCompletionAt = 0;
 		hydrateKnown();
+		refreshDiaryChatTemplates();
 	}
 
 	@Subscribe public void onConfigChanged(ConfigChanged event)
 	{
 		if (!GROUP.equals(event.getGroup()) || event.getNewValue() == null) return;
-		// The personalbest profile is the source of truth for PB values.
-		// Normalize the raw config key before storing or uploading it.
+		// The personalbest profile keeps the PB catalogue current, but is not
+		// completion evidence. Some activities store a timer that differs from
+		// the game completion message, so diary evidence is chat-driven only.
 		double seconds; try { seconds = Double.parseDouble(event.getNewValue()); } catch (NumberFormatException e) { return; }
 		ZweetnekkenModels.PbRecord record = pbRecordFromKey(event.getKey(), seconds);
 		String key = recordKey(record);
@@ -141,17 +166,318 @@ public class PersonalBestService
 	@Subscribe public void onChatMessage(ChatMessage event)
 	{
 		if (event.getType() != ChatMessageType.GAMEMESSAGE && event.getType() != ChatMessageType.SPAM) return;
-		String rawMessage = event.getMessage().replaceAll("(?i)<br\\s*/?>", " ");
-		String message = DiaryChatMessages.normalize(Text.removeTags(rawMessage));
-		if (captureConfiguredDiaryMessage(message)) return;
+		String message = normalizeCompletionMessage(event.getMessage());
+		Double colosseumSeconds = colosseumCompletionDuration(message);
+		if (colosseumSeconds != null)
+		{
+			// Wave 12 prints the overall run time, and is itself completion
+			// evidence. Do not depend on the order of Sol's KC or PB updates.
+			captureObservedSoloActivity("Fortis Colosseum", colosseumSeconds);
+			pendingSpecialActivity = null;
+			return;
+		}
 		if (captureArchiveCompletion(message)) return;
 		Long doomLevel = DiaryChatMessages.doomLevel(message);
 		if (doomLevel != null)
 		{
-			captureObservedDiaryRun("Doom of Mokhaiotl", null, 1, null, doomLevel, parties.snapshot("Doom of Mokhaiotl", true));
+			captureCompletedDoomDelve(doomLevel);
 			return;
 		}
-		captureDiaryCompletion(message);
+		ZweetnekkenModels.PbRecord completion = coxCompletionRecord(message);
+		if (completion != null)
+		{
+			capturePendingCoxCompletion();
+			pendingCoxCompletion = completion;
+			pendingCoxCompletionAt = System.currentTimeMillis();
+			return;
+		}
+		if (pendingCoxCompletion != null)
+		{
+			Matcher coxCount = COX_COMPLETION_COUNT.matcher(message);
+			if (coxCount.matches())
+			{
+				if (coxCount.group("challenge") != null) pendingCoxCompletion.variant = "challenge_mode";
+				capturePendingCoxCompletion();
+				return;
+			}
+			if (System.currentTimeMillis() - pendingCoxCompletionAt > COX_COMPLETION_CONFIRMATION_TIMEOUT_MILLIS)
+			{
+				capturePendingCoxCompletion();
+			}
+		}
+
+		String raidActivity = raidActivityFromCompletionMessage(message);
+		if (raidActivity != null)
+		{
+			pendingRaidActivity = raidActivity;
+			ZweetnekkenModels.Party party = parties.snapshot(raidActivity);
+			pendingRaidTeamSize = party == null ? null : party.detectedPartySize;
+			pendingRaidInvocation = raidActivity.startsWith("Tombs of Amascut")
+				? client.getVarbitValue(VarbitID.TOA_CLIENT_RAID_LEVEL) : null;
+			pendingRaidAt = System.currentTimeMillis();
+		}
+		Long totalRaidDuration = totalCompletionTimeMillis(message);
+		if (totalRaidDuration != null)
+		{
+			pendingRaidTotalDurationMillis = totalRaidDuration;
+			pendingRaidAt = System.currentTimeMillis();
+		}
+		Long tobDuration = tobCompletionTimeMillis(message);
+		if (tobDuration != null)
+		{
+			pendingTobDurationMillis = tobDuration;
+			pendingRaidAt = System.currentTimeMillis();
+		}
+		if (tryCapturePendingRaid()) return;
+		String activity = specialActivityFromKillCount(message);
+		if (activity == null) activity = specialActivityFromCompletion(message);
+		if (activity != null && message.toLowerCase(Locale.ROOT).contains("complete"))
+		{
+			pendingSpecialActivity = activity;
+			pendingSpecialActivityAt = System.currentTimeMillis();
+		}
+		if (activity != null)
+		{
+			if (!message.toLowerCase(Locale.ROOT).contains("complete"))
+			{
+				pendingSpecialActivity = activity;
+				pendingSpecialActivityAt = System.currentTimeMillis();
+			}
+			return;
+		}
+
+		Double observedSeconds = observedActivityDuration(message);
+		Double seconds = newPersonalBestDuration(message);
+		String pending = pendingSpecialActivity;
+		long age = System.currentTimeMillis() - pendingSpecialActivityAt;
+		if (observedSeconds != null && pending != null && age >= 0 && age <= SPECIAL_ACTIVITY_TIMEOUT_MILLIS)
+			captureObservedSoloActivity(pending, observedSeconds);
+		if (seconds == null)
+		{
+			if (observedSeconds == null || pending == null || age < 0 || age > SPECIAL_ACTIVITY_TIMEOUT_MILLIS)
+				captureConfiguredDiaryMessage(message);
+			if (observedSeconds != null)
+			{
+				pendingSpecialActivity = null;
+			}
+			return;
+		}
+		pendingSpecialActivity = null;
+		if (pending == null || age < 0 || age > SPECIAL_ACTIVITY_TIMEOUT_MILLIS)
+		{
+			captureConfiguredDiaryMessage(message);
+			return;
+		}
+
+		ZweetnekkenModels.PbRecord record = pbRecordFromKey(pending, seconds);
+		String key = recordKey(record);
+		Double previous = known.put(key, seconds);
+		if (previous != null && seconds >= previous) return;
+		sync(java.util.Collections.singletonList(record), false, true, previous, false);
+	}
+
+	private boolean captureArchiveCompletion(String message)
+	{
+		Matcher matcher = ARCHIVE_COMPLETION.matcher(message);
+		if (!matcher.matches()) return false;
+		Integer teamSize = parties.confirmedRaidTeamSize("The Fractured Archive");
+		if (teamSize == null || teamSize < 1 || teamSize > 8)
+		{
+			log.warn("Fractured Archive completion observed without a named raid roster; skipping unscaled PB");
+			return true;
+		}
+		Double seconds = parseTime(matcher.group("time"));
+		Double best = matcher.group("best") == null ? seconds : parseTime(matcher.group("best"));
+		if (seconds == null || best == null) return true;
+		ZweetnekkenModels.PbRecord completion = pbRecordFromKey("the fractured archive " + teamSize + " players", seconds);
+		captureRaidCompletion(completion, null);
+		// RuneLite does not yet write personalbest config for this raid. The game
+		// prints the existing PB on slower runs too, allowing catalogue recovery.
+		ZweetnekkenModels.PbRecord record = pbRecordFromKey("the fractured archive " + teamSize + " players", best);
+		String key = recordKey(record);
+		Double previous = known.get(key);
+		if (previous == null || best < previous)
+		{
+			known.put(key, best);
+			sync(java.util.Collections.singletonList(record), false, matcher.group("best") == null, previous, false);
+		}
+		return true;
+	}
+
+	static String specialActivityFromKillCount(String message)
+	{
+		if (message == null) return null;
+		Matcher matcher = SPECIAL_ACTIVITY_KILL_COUNT.matcher(message.trim());
+		if (!matcher.matches()) return null;
+		String boss = matcher.group("boss");
+		if (boss.equalsIgnoreCase("TzTok-Jad")) return "TzHaar Fight Cave";
+		if (boss.equalsIgnoreCase("TzKal-Zuk")) return "Inferno";
+		if (boss.equalsIgnoreCase("Sol Heredit")) return "Fortis Colosseum";
+		return boss.toLowerCase(Locale.ROOT).contains("corrupted") ? "Corrupted Gauntlet" : "Gauntlet";
+	}
+
+	static String normalizeCompletionMessage(String message)
+	{
+		// Game messages can use symbolic colour tags as well as <col=...>.
+		// These must be removed before matching a duration immediately after ':'.
+		String rawMessage = message.replaceAll("(?i)<br\\s*/?>", " ");
+		return Text.removeTags(rawMessage).replaceAll("@[A-Za-z][A-Za-z0-9_]*@", "")
+			.replace('\u00A0', ' ').replaceAll("\\s+", " ").trim();
+	}
+
+	static String specialActivityFromCompletion(String message)
+	{
+		if (message == null) return null;
+		Matcher matcher = SPECIAL_ACTIVITY_COMPLETION.matcher(message.trim());
+		if (!matcher.matches()) return null;
+		String boss = matcher.group("boss");
+		if (boss.equalsIgnoreCase("TzTok-Jad") || boss.equalsIgnoreCase("Fight Caves")
+			|| boss.equalsIgnoreCase("TzHaar Fight Cave")) return "TzHaar Fight Cave";
+		if (boss.equalsIgnoreCase("TzKal-Zuk") || boss.equalsIgnoreCase("Inferno")) return "Inferno";
+		if (boss.equalsIgnoreCase("Sol Heredit") || boss.equalsIgnoreCase("Colosseum")
+			|| boss.equalsIgnoreCase("Fortis Colosseum")) return "Fortis Colosseum";
+		return boss.toLowerCase(Locale.ROOT).contains("corrupted") ? "Corrupted Gauntlet" : "Gauntlet";
+	}
+
+	static Double newPersonalBestDuration(String message)
+	{
+		if (message == null) return null;
+		Matcher matcher = NEW_PB_DURATION.matcher(message.trim());
+		return matcher.matches() ? parseTime(matcher.group("time")) : null;
+	}
+
+	static Double observedActivityDuration(String message)
+	{
+		if (message == null) return null;
+		// Intermediate Colosseum wave times are not completed activity results.
+		if (message.matches("(?i)^Wave [0-9]+ completed!.*")) return null;
+		Matcher matcher = OBSERVED_ACTIVITY_DURATION.matcher(message.trim());
+		return matcher.find() ? parseTime(matcher.group("time")) : null;
+	}
+
+	static Double colosseumCompletionDuration(String message)
+	{
+		if (message == null) return null;
+		Matcher matcher = COLOSSEUM_COMPLETION.matcher(message.trim());
+		return matcher.find() ? parseTime(matcher.group("time")) : null;
+	}
+
+	private void captureObservedSoloActivity(String activity, double seconds)
+	{
+		ZweetnekkenModels.PbRecord record = pbRecordFromKey(activity, seconds);
+		ZweetnekkenModels.Party party = verifiedDiaryParty(record);
+		if (party == null) return;
+		captureObservedDiaryRun(record, record.variant, null, record.activity, "activity", party, true);
+	}
+
+	static ZweetnekkenModels.PbRecord coxCompletionRecord(String message)
+	{
+		if (message == null) return null;
+		Matcher matcher = COX_COMPLETION.matcher(message.trim());
+		if (!matcher.find()) return null;
+		Double seconds = parseTime(matcher.group("time"));
+		if (seconds == null) return null;
+		ZweetnekkenModels.PbRecord record = new ZweetnekkenModels.PbRecord();
+		record.activity = "Chambers of Xeric";
+		record.teamSize = "Solo".equalsIgnoreCase(matcher.group("team")) ? 1 : Integer.valueOf(matcher.group("team"));
+		record.durationMillis = Math.round(seconds * 1000);
+		return record;
+	}
+
+	static Long raidCompletionDurationMillis(String message)
+	{
+		return totalCompletionTimeMillis(message);
+	}
+
+	private static Long totalCompletionTimeMillis(String message)
+	{
+		if (message == null) return null;
+		Matcher matcher = TOTAL_RAID_COMPLETION_DURATION.matcher(message);
+		if (!matcher.find()) return null;
+		Double seconds = parseTime(matcher.group("time"));
+		return seconds == null ? null : Math.round(seconds * 1000);
+	}
+
+	static Long tobCompletionTimeMillis(String message)
+	{
+		if (message == null) return null;
+		Matcher matcher = TOB_COMPLETION_DURATION.matcher(message);
+		if (!matcher.find()) return null;
+		Double seconds = parseTime(matcher.group("time"));
+		return seconds == null ? null : Math.round(seconds * 1000);
+	}
+
+	static String raidActivityFromCompletionMessage(String message)
+	{
+		if (message == null) return null;
+		if (TOB_HARD_MODE_COMPLETION.matcher(message.trim()).matches()) return "Theatre of Blood Hard Mode";
+		String lower = message.toLowerCase(Locale.ROOT);
+		boolean completionSignal = lower.contains("count is:") || lower.contains("raid is complete")
+			|| lower.contains("raid complete") || lower.contains("completed the raid")
+			|| lower.contains("raid completion") || lower.contains("total completion time");
+		if (!completionSignal) return null;
+		if (lower.contains("theatre of blood"))
+			return lower.contains("hard mode") ? "Theatre of Blood Hard Mode" : "Theatre of Blood";
+		if (lower.contains("tombs of amascut"))
+			return lower.contains("expert mode") ? "Tombs of Amascut Expert Mode" : "Tombs of Amascut";
+		return null;
+	}
+
+	private boolean tryCapturePendingRaid()
+	{
+		long age = System.currentTimeMillis() - pendingRaidAt;
+		if (pendingRaidActivity == null || pendingRaidTeamSize == null
+			|| age < 0 || age > RAID_COMPLETION_TIMEOUT_MILLIS) return false;
+		Long duration = pendingRaidActivity.startsWith("Theatre of Blood")
+			? pendingTobDurationMillis : pendingRaidTotalDurationMillis;
+		if (duration == null) return false;
+		ZweetnekkenModels.PbRecord record = new ZweetnekkenModels.PbRecord();
+		record.activity = pendingRaidActivity;
+		record.teamSize = pendingRaidTeamSize;
+		record.durationMillis = duration;
+		if (pendingRaidActivity.contains("Hard Mode")) record.variant = "hard";
+		else if (pendingRaidActivity.contains("Expert Mode")) record.variant = "expert";
+		Integer invocation = pendingRaidInvocation;
+		pendingRaidActivity = null;
+		pendingRaidTotalDurationMillis = null;
+		pendingTobDurationMillis = null;
+		pendingRaidTeamSize = null;
+		pendingRaidInvocation = null;
+		captureRaidCompletion(record, invocation);
+		return true;
+	}
+
+	private void captureRaidCompletion(ZweetnekkenModels.PbRecord record, Integer invocation)
+	{
+		ZweetnekkenModels.Party party = "Chambers of Xeric".equals(record.activity)
+			? PartyTracker.withCompletionSize(parties.snapshot(record.activity), record.teamSize) : verifiedDiaryParty(record);
+		if (party == null) return;
+		String activity = record.activity.startsWith("Theatre of Blood") ? "Theatre of Blood"
+			: record.activity.startsWith("Tombs of Amascut") ? "Tombs of Amascut" : record.activity;
+		// The Zweetnekken catalogue identifies ToA by invocation, without an Expert variant.
+		String diaryVariant = "Tombs of Amascut".equals(activity) ? null : record.variant;
+		captureObservedDiaryRun(record, diaryVariant, invocation, activity, "raid", party, record.teamSize == 1);
+	}
+
+	private void captureCompletedDoomDelve(long completedDoomDelve)
+	{
+		ZweetnekkenModels.PbRecord record = new ZweetnekkenModels.PbRecord();
+		record.activity = "Doom of Mokhaiotl";
+		record.teamSize = 1;
+		ZweetnekkenModels.Party party = verifiedDiaryParty(record);
+		if (party == null) return;
+		ZweetnekkenModels.PvmDiaryActivity activity = observedDiaryActivity(record.activity, null, 1, null);
+		if (activity != null && "wave".equals(activity.kind))
+			captureDiaryRun(activity, completedDoomDelve, record.activity, "activity", party, null, true);
+	}
+
+	private void captureObservedDiaryRun(ZweetnekkenModels.PbRecord record, String diaryVariant, Integer invocation,
+		String activityName, String sourceType, ZweetnekkenModels.Party party, boolean autoSubmit)
+	{
+		if (record.teamSize == null || record.durationMillis == null) return;
+		ZweetnekkenModels.PvmDiaryActivity activity = observedDiaryActivity(activityName, diaryVariant, record.teamSize, invocation);
+		if (activity != null && ("time".equals(activity.kind) || "completion".equals(activity.kind)))
+			captureDiaryRun(activity, record.durationMillis, record.activity, sourceType, party, record, autoSubmit);
 	}
 
 	private boolean captureConfiguredDiaryMessage(String message)
@@ -178,7 +504,9 @@ public class PersonalBestService
 		{
 			long result = wave ? Long.parseLong(observed) : Math.round(duration * 1000);
 			String source = matched.sourceActivity == null ? matched.name : matched.sourceActivity;
-			captureDiaryRun(matched, result, source, parties.snapshot(source, true), null);
+			ZweetnekkenModels.Party party = parties.snapshot(source, true);
+			if (party != null && party.detectedPartySize == 1)
+				captureDiaryRun(matched, result, source, "activity", party, null, true);
 		}
 		return true;
 	}
@@ -207,191 +535,6 @@ public class PersonalBestService
 		}
 	}
 
-	private void captureDiaryCompletion(String message)
-	{
-		Matcher cox = COX_COMPLETION.matcher(message);
-		if (cox.find())
-		{
-			Double seconds = parseTime(cox.group("time"));
-			int teamSize = "solo".equalsIgnoreCase(cox.group("team")) ? 1 : parseTeamSize(cox.group("team"));
-			if (seconds != null && teamSize > 0)
-			{
-				capturePendingCoxCompletion();
-				pendingCoxCompletion = new ZweetnekkenModels.PbRecord();
-				pendingCoxCompletion.activity = "Chambers of Xeric";
-				pendingCoxCompletion.teamSize = teamSize;
-				pendingCoxCompletion.durationMillis = Math.round(seconds * 1000);
-				pendingCoxCompletionAt = System.currentTimeMillis();
-			}
-			return;
-		}
-		if (pendingCoxCompletion != null)
-		{
-			Matcher coxCount = COX_COMPLETION_COUNT.matcher(message);
-			if (coxCount.matches())
-			{
-				if (coxCount.group("challenge") != null) pendingCoxCompletion.variant = "challenge_mode";
-				capturePendingCoxCompletion();
-				return;
-			}
-			if (System.currentTimeMillis() - pendingCoxCompletionAt > COX_COMPLETION_CONFIRMATION_TIMEOUT_MILLIS)
-				capturePendingCoxCompletion();
-		}
-
-		if (!capturePendingRaid(message)) captureBossDiaryCompletion(message);
-	}
-
-	private void capturePendingCoxCompletion()
-	{
-		ZweetnekkenModels.PbRecord record = pendingCoxCompletion;
-		pendingCoxCompletion = null;
-		if (record == null || record.durationMillis == null || record.teamSize == null) return;
-		captureObservedDiaryRun(record.activity, record.variant, record.teamSize, null, record.durationMillis,
-			PartyTracker.withCompletionSize(parties.snapshot(record.activity), record.teamSize));
-	}
-
-	private boolean capturePendingRaid(String message)
-	{
-		String activity = raidActivityFromCompletionMessage(message);
-		if (activity != null)
-		{
-			pendingRaidActivity = activity;
-			ZweetnekkenModels.Party party = parties.snapshot(activity);
-			pendingRaidTeamSize = party == null ? null : party.detectedPartySize;
-			pendingRaidInvocation = activity.startsWith("Tombs of Amascut")
-				? client.getVarbitValue(VarbitID.TOA_CLIENT_RAID_LEVEL) : null;
-			pendingRaidAt = System.currentTimeMillis();
-		}
-
-		Long totalDuration = totalCompletionTimeMillis(message);
-		if (totalDuration != null)
-		{
-			pendingRaidTotalDurationMillis = totalDuration;
-			pendingRaidAt = System.currentTimeMillis();
-		}
-		Long tobDuration = tobCompletionTimeMillis(message);
-		if (tobDuration != null)
-		{
-			pendingTobDurationMillis = tobDuration;
-			pendingRaidAt = System.currentTimeMillis();
-		}
-		return tryCapturePendingRaid();
-	}
-
-	private static String raidActivityFromCompletionMessage(String message)
-	{
-		if (message == null) return null;
-		if (TOB_HARD_MODE_COMPLETION.matcher(message.trim()).matches()) return "Theatre of Blood Hard Mode";
-		String lower = message.toLowerCase(Locale.ROOT);
-		boolean completionSignal = lower.contains("count is:") || lower.contains("raid is complete")
-			|| lower.contains("raid complete") || lower.contains("completed the raid")
-			|| lower.contains("raid completion") || lower.contains("total completion time");
-		if (!completionSignal) return null;
-		if (lower.contains("theatre of blood"))
-			return lower.contains("hard mode") ? "Theatre of Blood Hard Mode" : "Theatre of Blood";
-		if (lower.contains("tombs of amascut"))
-			return lower.contains("expert mode") ? "Tombs of Amascut Expert Mode" : "Tombs of Amascut";
-		return null;
-	}
-
-	private Long totalCompletionTimeMillis(String message)
-	{
-		Matcher matcher = TOTAL_RAID_COMPLETION_DURATION.matcher(message == null ? "" : message);
-		if (!matcher.find()) return null;
-		Double seconds = parseTime(matcher.group("time"));
-		return seconds == null ? null : Math.round(seconds * 1000);
-	}
-
-	private Long tobCompletionTimeMillis(String message)
-	{
-		Matcher matcher = TOB_COMPLETION_DURATION.matcher(message == null ? "" : message);
-		if (!matcher.find()) return null;
-		Double seconds = parseTime(matcher.group("time"));
-		return seconds == null ? null : Math.round(seconds * 1000);
-	}
-
-	private boolean tryCapturePendingRaid()
-	{
-		long age = System.currentTimeMillis() - pendingRaidAt;
-		if (pendingRaidActivity == null || pendingRaidTeamSize == null
-			|| age < 0 || age > RAID_COMPLETION_TIMEOUT_MILLIS) return false;
-		Long duration = pendingRaidActivity.startsWith("Theatre of Blood")
-			? pendingTobDurationMillis : pendingRaidTotalDurationMillis;
-		if (duration == null) return false;
-		String sourceName = pendingRaidActivity;
-		int team = pendingRaidTeamSize;
-		Integer invocation = pendingRaidInvocation;
-		String activity = sourceName;
-		String variant = null;
-		if ("Theatre of Blood Hard Mode".equals(sourceName))
-		{
-			activity = "Theatre of Blood";
-			variant = "hard";
-		}
-		else if (sourceName.startsWith("Tombs of Amascut")) activity = "Tombs of Amascut";
-		pendingRaidActivity = null;
-		pendingRaidTotalDurationMillis = null;
-		pendingTobDurationMillis = null;
-		pendingRaidTeamSize = null;
-		pendingRaidInvocation = null;
-		ZweetnekkenModels.Party party = parties.snapshot(sourceName, team == 1);
-		if (party != null && party.detectedPartySize == team && (team == 1 || "high".equals(party.confidence)))
-			captureObservedDiaryRun(activity, variant, team, invocation, duration, party);
-		return true;
-	}
-
-	private void captureBossDiaryCompletion(String message)
-	{
-		long now = System.currentTimeMillis();
-		String activity = DiaryChatMessages.soloCompletionActivity(message);
-		if (activity != null)
-		{
-			pendingDiaryActivity = activity;
-			pendingDiaryActivityUntil = now + SOLO_COMPLETION_TIMEOUT_MILLIS;
-			return;
-		}
-
-		String duration = DiaryChatMessages.soloDuration(message);
-		Double seconds = duration == null ? null : parseTime(duration);
-		String personalBest = DiaryChatMessages.personalBestDuration(message);
-		Double best = personalBest == null ? null : parseTime(personalBest);
-		if (seconds == null && best == null) return;
-		String pending = pendingDiaryActivity;
-		pendingDiaryActivity = null;
-		if (pending == null || now > pendingDiaryActivityUntil) return;
-
-		if (seconds != null)
-		{
-			ZweetnekkenModels.PbRecord record = pbRecordFromKey(pending, seconds);
-			captureObservedDiaryRun(record.activity, record.variant, 1, null, record.durationMillis,
-				parties.snapshot(pending, true));
-		}
-		if (best != null)
-		{
-			ZweetnekkenModels.PbRecord record = pbRecordFromKey(pending, best);
-			String key = recordKey(record);
-			Double previous = known.get(key);
-			if (previous == null || best < previous)
-			{
-				known.put(key, best);
-				sync(java.util.Collections.singletonList(record), false, true, previous);
-			}
-		}
-	}
-
-	private static int parseTeamSize(String value)
-	{
-		Matcher matcher = Pattern.compile("[0-9]+").matcher(value == null ? "" : value);
-		return matcher.find() ? Integer.parseInt(matcher.group()) : 0;
-	}
-
-	private void captureObservedDiaryRun(String source, String variant, int teamSize, Integer invocation, long value,
-		ZweetnekkenModels.Party party)
-	{
-		ZweetnekkenModels.PvmDiaryActivity activity = observedDiaryActivity(source, variant, teamSize, invocation);
-		if (activity != null) captureDiaryRun(activity, value, source, party, null);
-	}
-
 	private ZweetnekkenModels.PvmDiaryActivity observedDiaryActivity(String source, String variant, int teamSize,
 		Integer invocation)
 	{
@@ -403,8 +546,7 @@ public class PersonalBestService
 		{
 			if (!source.equalsIgnoreCase(activity.sourceActivity) || activity.teamSize != teamSize
 				|| !java.util.Objects.equals(activity.invocation, invocation)
-				|| !(variant == null ? activity.sourceVariant == null : variant.equalsIgnoreCase(activity.sourceVariant))
-				|| configuredDiaryMessages.containsKey(activity)) continue;
+				|| !(variant == null ? activity.sourceVariant == null : variant.equalsIgnoreCase(activity.sourceVariant))) continue;
 			if (match != null) return null;
 			match = activity;
 		}
@@ -412,7 +554,7 @@ public class PersonalBestService
 	}
 
 	private void captureDiaryRun(ZweetnekkenModels.PvmDiaryActivity activity, long value, String sourceName,
-		ZweetnekkenModels.Party party, ZweetnekkenModels.PbRecord record)
+		String sourceType, ZweetnekkenModels.Party party, ZweetnekkenModels.PbRecord record, boolean autoSubmit)
 	{
 		if (value <= 0) return;
 		boolean completion = "completion".equals(activity.kind);
@@ -428,42 +570,12 @@ public class PersonalBestService
 		if (wave) diary.put("resultKind", activity.kind);
 		Map<String, Object> details = new HashMap<>();
 		details.put("pvmDiary", diary);
-		details.put("autoSubmit", true);
-		if (record != null)
-		{
-			details.put("record", record);
-			pipeline.capture("diary", activity.id + '|' + result, null, null, details, true);
-			return;
-		}
+		details.put("autoSubmit", autoSubmit);
+		if (record != null) details.put("record", record);
 		ZweetnekkenModels.Source source = new ZweetnekkenModels.Source();
-		source.type = "raid";
+		source.type = sourceType;
 		source.name = sourceName;
 		pipeline.capture("diary", activity.id + '|' + result, source, null, details, party);
-	}
-
-	private boolean captureArchiveCompletion(String message)
-	{
-		Matcher matcher = ARCHIVE_COMPLETION.matcher(message);
-		if (!matcher.matches()) return false;
-		Integer teamSize = parties.confirmedRaidTeamSize("The Fractured Archive");
-		if (teamSize == null || teamSize < 1 || teamSize > 8)
-		{
-			log.warn("Fractured Archive completion observed without a named raid roster; skipping unscaled PB");
-			return true;
-		}
-		Double seconds = parseTime(matcher.group("time"));
-		Double best = matcher.group("best") == null ? seconds : parseTime(matcher.group("best"));
-		if (seconds == null || best == null) return true;		// RuneLite does not yet write personalbest config for this raid. The game
-		// prints the existing PB on slower runs too, allowing catalogue recovery.
-		ZweetnekkenModels.PbRecord record = pbRecordFromKey("the fractured archive " + teamSize + " players", best);
-		String key = recordKey(record);
-		Double previous = known.get(key);
-		if (previous == null || best < previous)
-		{
-			known.put(key, best);
-			sync(java.util.Collections.singletonList(record), false, matcher.group("best") == null, previous, false);
-		}
-		return true;
 	}
 
 	@Subscribe public void onWidgetLoaded(WidgetLoaded event)
@@ -511,6 +623,15 @@ public class PersonalBestService
 			lastFingerprint = fingerprint;
 			sync(records, true, false, null, true);
 		}
+	}
+
+	private void capturePendingCoxCompletion()
+	{
+		if (pendingCoxCompletion == null) return;
+		ZweetnekkenModels.PbRecord completion = pendingCoxCompletion;
+		pendingCoxCompletion = null;
+		pendingCoxCompletionAt = 0;
+		captureRaidCompletion(completion, null);
 	}
 
 	static Widget[] collectChildren(Widget parent)
@@ -565,8 +686,8 @@ public class PersonalBestService
 
 	public void syncAll(boolean force)
 	{
-		if (client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null) { status = "Log in om PB's te synchroniseren"; return; }
-		String profile = configManager.getRSProfileKey(); if (profile == null) { status = "RuneLite-profiel is niet beschikbaar"; return; }
+		if (client.getGameState() != GameState.LOGGED_IN || client.getLocalPlayer() == null) { status = "Log in before syncing PBs"; return; }
+		String profile = configManager.getRSProfileKey(); if (profile == null) { status = "RuneLite profile is unavailable"; return; }
 		List<ZweetnekkenModels.PbRecord> records = new ArrayList<>();
 		for (String key : configManager.getRSProfileConfigurationKeys(GROUP, profile, ""))
 		{
@@ -574,7 +695,7 @@ public class PersonalBestService
 			if (seconds != null) records.add(pbRecordFromKey(key, seconds));
 		}
 		String fingerprint = fingerprint(records);
-		if (!force && fingerprint.equals(lastFingerprint)) { status = "PB's zijn al bijgewerkt"; return; }
+		if (!force && fingerprint.equals(lastFingerprint)) { status = "PBs already up to date"; return; }
 		lastFingerprint = fingerprint; sync(records, true, false, null);
 	}
 
@@ -592,7 +713,7 @@ public class PersonalBestService
 		}
 		ZweetnekkenModels.PbBulkRequest request = new ZweetnekkenModels.PbBulkRequest(); request.syncId = UUID.randomUUID().toString(); request.capturedAt = Instant.now().toString();
 		request.player = new ZweetnekkenModels.PlayerIdentity(); request.player.name = client.getLocalPlayer().getName(); request.player.accountHash = String.valueOf(client.getAccountHash()); request.records.addAll(records);
-		status = records.size() + (records.size() == 1 ? " PB synchroniseren…" : " PB's synchroniseren…");
+		status = records.size() + (records.size() == 1 ? " PB synchroniseren…" : " PB’s synchroniseren…");
 		api.syncPbs(request, bulk, result ->
 		{
 			status = result.isSuccessful() ? "PB's gesynchroniseerd " + Instant.now() : result.error;
@@ -621,20 +742,26 @@ public class PersonalBestService
 			details.put("record", record);
 			details.put("autoSubmit", true);
 			if (previous != null) details.put("previousDurationMillis", Math.round(previous * 1000));
-			// A personal-best update is recorded separately from loot or other
-			// evidence submissions.
+			// A PB update (from profile config, a scoreboard, or a PB chat line) is
+			// never enough to prove a diary completion. Completion handlers submit
+			// diary evidence separately, using the exact result printed by the game.
 			pipeline.capture("personal_best", recordKey(record) + '|' + record.durationMillis, null, null, details, false);
-			captureDiaryEvidence(record);
 		}
 	}
 
-	private void captureDiaryEvidence(ZweetnekkenModels.PbRecord record)
+	/** A diary team must be the roster observed by the party tracker, not a guessed PB bucket. */
+	private ZweetnekkenModels.Party verifiedDiaryParty(ZweetnekkenModels.PbRecord record)
 	{
-		if (record == null || record.durationMillis == null) return;
-		int teamSize = record.teamSize == null ? 1 : record.teamSize;
-		ZweetnekkenModels.PvmDiaryActivity activity = observedDiaryActivity(record.activity, record.variant, teamSize, null);
-		if (activity != null && !"wave".equals(activity.kind))
-			captureDiaryRun(activity, record.durationMillis, null, null, record);
+		if (record == null || record.teamSize == null) return null;
+		if (record.teamSize == 1)
+		{
+			ZweetnekkenModels.Party solo = parties.snapshot(record.activity, true);
+			return solo != null && solo.detectedPartySize == 1 ? solo : null;
+		}
+		ZweetnekkenModels.Party party = parties.snapshot(record.activity);
+		if (party == null || party.detectedPartySize != record.teamSize.intValue()) return null;
+		if (record.teamSize > 1 && !"high".equals(party.confidence)) return null;
+		return party;
 	}
 
 	private void message(String text)
@@ -677,9 +804,10 @@ public class PersonalBestService
 	}
 
 	/**
-	 * Normalizes RuneLite's raw personal-best config key to the API's PB shape.
-	 * Unlike the Adventure Log, the personal-best config uses internal labels.
-	 * Normalize these labels while preserving raid mode and team size.
+	 * The raw personalbest config is updated immediately when a run completes.
+	 * Unlike the Adventure Log, it uses a few internal labels, so normalize
+	 * those labels before sending a diary event. This also preserves the raid
+	 * mode and team-size detail needed to match a diary activity.
 	 */
 	static ZweetnekkenModels.PbRecord pbRecordFromKey(String key, double seconds)
 	{

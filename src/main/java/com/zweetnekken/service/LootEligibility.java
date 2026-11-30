@@ -77,11 +77,19 @@ public final class LootEligibility
 		return ALWAYS_SUBMIT.stream().anyMatch(pattern -> pattern.matcher(itemName).find());
 	}
 
+	public static boolean isRecognized(ZweetnekkenModels.Item item, ZweetnekkenModels.Rules rules)
+	{
+		if (item == null || rules == null) return false;
+		if (rules.recognizedItemIds != null && rules.recognizedItemIds.contains(item.itemId)) return true;
+		return item.name != null && rules.recognizedItemNames != null
+			&& rules.recognizedItemNames.contains(item.name.trim().toLowerCase(Locale.ROOT));
+	}
+
 	public static boolean shouldCapture(ZweetnekkenModels.Item item, ZweetnekkenModels.Rules rules)
 	{
 		if (item == null || rules == null) return false;
 		String name = item.name == null ? "" : item.name.trim().toLowerCase(Locale.ROOT);
-		if (isAlwaysSubmit(name)) return true;
+		if (isAlwaysSubmit(name) || isRecognized(item, rules)) return true;
 		return item.tradeable && item.quantity >= 1 && meetsMinimumValue(item, rules);
 	}
 

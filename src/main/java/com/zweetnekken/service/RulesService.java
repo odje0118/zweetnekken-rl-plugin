@@ -9,6 +9,8 @@ import javax.inject.Singleton;
 public class RulesService
 {
 	private final ZweetnekkenApiClient api;
+	private final java.util.concurrent.atomic.AtomicBoolean loading = new java.util.concurrent.atomic.AtomicBoolean();
+	private volatile long nextRefreshNanos;
 	private volatile ZweetnekkenModels.Rules current = new ZweetnekkenModels.Rules();
 
 	@Inject public RulesService(ZweetnekkenApiClient api) { this.api = api; }
@@ -16,6 +18,11 @@ public class RulesService
 
 	public void refresh(Runnable callback)
 	{
+		if ((nextRefreshNanos != 0 && System.nanoTime() - nextRefreshNanos < 0) || !loading.compareAndSet(false, true))
+		{
+			if (callback != null) callback.run();
+			return;
+		}
 		api.getRules(result ->
 		{
 			if (result.isSuccessful() && result.value != null)
@@ -27,7 +34,9 @@ public class RulesService
 					|| loaded.minimumLootValue > ZweetnekkenModels.Rules.BASE_MINIMUM_LOOT_VALUE)
 					loaded.minimumLootValue = ZweetnekkenModels.Rules.BASE_MINIMUM_LOOT_VALUE;
 				current = loaded;
+				nextRefreshNanos = System.nanoTime() + java.util.concurrent.TimeUnit.HOURS.toNanos(1);
 			}
+			loading.set(false);
 			if (callback != null) callback.run();
 		});
 	}

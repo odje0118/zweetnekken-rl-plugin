@@ -113,7 +113,7 @@ public class LootEventListener
 		// Only ordinary loot at the clan's value threshold is eligible for automatic
 		// submission; EventPipeline additionally requires the encounter to be solo.
 		if (individualAward
-			|| items.stream().anyMatch(item -> LootEligibility.isAlwaysSubmit(item.name))
+			|| items.stream().anyMatch(item -> LootEligibility.isAlwaysSubmit(item.name) || LootEligibility.isRecognized(item, rules.current()))
 			|| items.stream().anyMatch(item -> LootEligibility.meetsMinimumValue(item, rules.current())))
 			details.put("autoSubmit", true);
 		pipeline.capture(type, key, source, items, details, true);

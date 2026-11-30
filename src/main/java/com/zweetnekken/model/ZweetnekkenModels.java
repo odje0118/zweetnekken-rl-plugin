@@ -241,6 +241,8 @@ public final class ZweetnekkenModels
 		public static final long BASE_MINIMUM_LOOT_VALUE = 1_500_000L;
 		public String version = "fallback-1";
 		public long minimumLootValue = BASE_MINIMUM_LOOT_VALUE;
+		public List<Integer> recognizedItemIds = new ArrayList<>();
+		public List<String> recognizedItemNames = new ArrayList<>();
 	}
 
 	public static final class BingoEvent

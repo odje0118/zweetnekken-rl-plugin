@@ -27,6 +27,8 @@ public class TileRaceService
 	private final ZweetnekkenConfig config;
 	private final AtomicBoolean requestInFlight = new AtomicBoolean();
 	private final AtomicLong generation = new AtomicLong();
+	private volatile long inactiveUntilNanos;
+	private static final long IDLE_POLL_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos(15);
 	private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 	private volatile List<ZweetnekkenModels.EventPanelEvent> currentEvents = Collections.emptyList();
 
@@ -47,6 +49,7 @@ public class TileRaceService
 	public void clear()
 	{
 		generation.incrementAndGet();
+		inactiveUntilNanos = 0;
 		currentEvents = Collections.emptyList();
 		for (Runnable listener : listeners) listener.run();
 	}
@@ -54,6 +57,7 @@ public class TileRaceService
 	public void refresh()
 	{
 		if (config.authenticationCode() == null || config.authenticationCode().trim().isEmpty()) return;
+		if (inactiveUntilNanos != 0 && System.nanoTime() - inactiveUntilNanos < 0) return;
 		if (!requestInFlight.compareAndSet(false, true)) return;
 		long requestGeneration = generation.get();
 		try
@@ -77,6 +81,7 @@ public class TileRaceService
 						return;
 					}
 					currentEvents = parsed;
+					inactiveUntilNanos = parsed.isEmpty() ? System.nanoTime() + IDLE_POLL_NANOS : 0;
 					int displayedTeams = parsed.stream().mapToInt(event ->
 						event == null || event.entries == null ? 0 : event.entries.size()).sum();
 					log.debug("Refreshed Tile Race standings successfully (active={}, displayedTeams={})",

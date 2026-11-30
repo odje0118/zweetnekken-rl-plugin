@@ -20,6 +20,7 @@ final class BossIcons
 	private static final Map<Integer, ImageIcon> CACHE = new ConcurrentHashMap<>();
 	private static final Map<String, Integer> SPRITE_IDS = buildSpriteIds();
 	private static final Map<String, String> ALIASES = Map.ofEntries(
+		Map.entry("doom", "doom_of_mokhaiotl"),
 		Map.entry("duke_sucellus_(awakened)", "duke_sucellus"),
 		Map.entry("leviathan_(awakened)", "leviathan"),
 		Map.entry("vardorvis_(awakened)", "vardorvis"),

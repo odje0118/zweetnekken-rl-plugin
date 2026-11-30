@@ -101,7 +101,7 @@ public class EventPipeline
 		envelope.eventId = UUID.randomUUID().toString(); envelope.eventType = type; envelope.capturedAt = Instant.now().toString();
 		envelope.player = new ZweetnekkenModels.PlayerIdentity(); envelope.player.name = local.getName(); envelope.player.accountHash = accountHash;
 		envelope.source = source; if (items != null) envelope.items.addAll(items); if (details != null) envelope.details.putAll(details);
-		if (!canSendDiary(envelope) || ("diary".equals(type) && !reserveDiaryTime(envelope))) return;
+		if (!canSendDiary(envelope) || ("diary".equals(type) && !reserveDiaryResult(envelope))) return;
 		CaptureGroup group = groupFor(type, source, details, now);
 		boolean coordinatedRaidEvidence = group.coordinatesRaidEvidence(type);
 		group.captureStarted(now);
@@ -175,24 +175,24 @@ public class EventPipeline
 		});
 	}
 
-	private synchronized boolean reserveDiaryTime(ZweetnekkenModels.EventEnvelope event)
+	private synchronized boolean reserveDiaryResult(ZweetnekkenModels.EventEnvelope event)
 	{
-		Map<?, ?> diary = PvmDiaryTime.diaryDetails(event);
-		Object activityId = diary.get("activityId");
+		Map<?, ?> diary = PvmDiaryResult.diaryDetails(event);
+		Object id = diary.get("activityId");
 		Object value = diary.get("value");
-		// Completion and wave-based activities do not use elapsed time.
-		if (!(activityId instanceof String) || !(value instanceof Number) || "doom".equals(activityId)
-			|| "wave".equals(diary.get("resultKind")))
-			return true;
+		if (!(id instanceof String) || !(value instanceof Number)) return true;
 
-		long millis = ((Number) value).longValue();
-		if (millis <= 0 || !PvmDiaryTime.improvesPublishedDiaryTime((String) activityId, millis,
+		String activityId = (String) id;
+		boolean wave = "wave".equals(diary.get("resultKind")) || "doom".equals(activityId);
+		long result = ((Number) value).longValue();
+		if (result <= 0 || !PvmDiaryResult.improvesPublishedResult(activityId, result, wave,
 			data.pvmDiaryStatus(event.player.name))) return false;
 		for (ZweetnekkenModels.EventEnvelope pending : diaryCaptures.values())
-			if (PvmDiaryTime.hasFasterOrEqualDiaryTime(event, pending, activityId, millis)) return false;
+			if (PvmDiaryResult.hasEqualOrBetterResult(event, pending, activityId, result, wave)) return false;
 		for (EvidenceStore.Record record : store.records())
 			if (record.status != ZweetnekkenModels.EventStatus.REJECTED
-				&& PvmDiaryTime.hasFasterOrEqualDiaryTime(event, record.metadata, activityId, millis)) return false;
+				&& !(wave && record.status == ZweetnekkenModels.EventStatus.FAILED)
+				&& PvmDiaryResult.hasEqualOrBetterResult(event, record.metadata, activityId, result, wave)) return false;
 
 		diaryCaptures.put(event.eventId, event);
 		return true;
@@ -290,7 +290,7 @@ public class EventPipeline
 	public boolean canSendDiary(ZweetnekkenModels.EventEnvelope event)
 	{
 		if (event == null || !"diary".equals(event.eventType)) return true;
-		Object id = PvmDiaryTime.diaryDetails(event).get("activityId");
+		Object id = PvmDiaryResult.diaryDetails(event).get("activityId");
 		return event.player != null && id instanceof String
 			&& data.isPvmDiaryActivityActive(event.player.name, (String) id);
 	}

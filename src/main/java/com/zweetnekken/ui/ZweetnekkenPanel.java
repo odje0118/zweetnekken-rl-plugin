@@ -1808,9 +1808,14 @@ public class ZweetnekkenPanel extends PluginPanel {
 		if (record == null || record.metadata == null || record.metadata.details == null) return null;
 		Object diaryValue = record.metadata.details.get("pvmDiary");
 		if (!(diaryValue instanceof java.util.Map)) return null;
-		Object result = ((java.util.Map<?, ?>) diaryValue).get("value");
+		java.util.Map<?, ?> diary = (java.util.Map<?, ?>) diaryValue;
+		Object result = diary.get("value");
 		if (result instanceof Number) {
-			long seconds = Math.max(0L, ((Number) result).longValue() / 1000L);
+			long numericResult = ((Number) result).longValue();
+			Object resultKind = diary.get("resultKind");
+			if ("wave".equals(resultKind) || (resultKind == null && "doom".equals(diary.get("activityId"))))
+				return "Wave " + numericResult;
+			long seconds = Math.max(0L, numericResult / 1000L);
 			return String.format(Locale.ROOT, "%d:%02d", seconds / 60L, seconds % 60L);
 		}
 		return result == null ? null : String.valueOf(result);

@@ -3,7 +3,7 @@
   "enabled": false,
   "audience": "testers",
   "testers": [],
-  "catalogueVersion": "1.1",
+  "catalogueVersion": "1.2",
   "categories": [
     {
       "name": "COX"
@@ -39,7 +39,7 @@
       "name": "CG"
     },
     {
-      "name": "Test"
+      "name": "DT2 Bosses"
     }
   ],
   "activities": [
@@ -653,29 +653,113 @@
       "kind": "time"
     },
     {
+      "id": "duke-sucellus",
+      "name": "Duke Sucellus",
+      "category": "DT2 Bosses",
+      "teamSize": 1,
+      "sourceActivity": "Duke Sucellus",
+      "tiers": [
+        {
+          "tier": "Easy",
+          "points": 0,
+          "target": 38000,
+          "targetLabel": "0:38"
+        },
+        {
+          "tier": "Medium",
+          "points": 15,
+          "target": 36000,
+          "targetLabel": "0:36"
+        },
+        {
+          "tier": "Hard",
+          "points": 30,
+          "target": 34000,
+          "targetLabel": "0:34"
+        }
+      ],
+      "kind": "time"
+    },
+    {
+      "id": "whisperer",
+      "name": "Whisperer",
+      "category": "DT2 Bosses",
+      "teamSize": 1,
+      "sourceActivity": "Whisperer",
+      "tiers": [
+        {
+          "tier": "Easy",
+          "points": 0,
+          "target": 125000,
+          "targetLabel": "2:05"
+        },
+        {
+          "tier": "Medium",
+          "points": 15,
+          "target": 120000,
+          "targetLabel": "2:00"
+        },
+        {
+          "tier": "Hard",
+          "points": 30,
+          "target": 110000,
+          "targetLabel": "1:50"
+        }
+      ],
+      "kind": "time"
+    },
+    {
       "id": "test-vardorvis",
-      "name": "Vardorvis (test)",
-      "category": "Test",
+      "name": "Vardorvis",
+      "category": "DT2 Bosses",
       "teamSize": 1,
       "sourceActivity": "Vardorvis",
       "tiers": [
         {
           "tier": "Easy",
           "points": 0,
-          "target": 600000,
-          "targetLabel": "10:00"
+          "target": 55000,
+          "targetLabel": "0:55"
         },
         {
           "tier": "Medium",
-          "points": 20,
-          "target": 360000,
-          "targetLabel": "6:00"
+          "points": 15,
+          "target": 45000,
+          "targetLabel": "0:45"
         },
         {
           "tier": "Hard",
-          "points": 50,
+          "points": 30,
+          "target": 40000,
+          "targetLabel": "0:40"
+        }
+      ],
+      "kind": "time"
+    },
+    {
+      "id": "leviathan",
+      "name": "Leviathan",
+      "category": "DT2 Bosses",
+      "teamSize": 1,
+      "sourceActivity": "Leviathan",
+      "tiers": [
+        {
+          "tier": "Easy",
+          "points": 0,
+          "target": 70000,
+          "targetLabel": "1:10"
+        },
+        {
+          "tier": "Medium",
+          "points": 15,
           "target": 60000,
           "targetLabel": "1:00"
+        },
+        {
+          "tier": "Hard",
+          "points": 30,
+          "target": 53000,
+          "targetLabel": "0:53"
         }
       ],
       "kind": "time"

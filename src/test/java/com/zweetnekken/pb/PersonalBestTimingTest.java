@@ -14,12 +14,82 @@ import net.runelite.api.Client;
 import net.runelite.api.Player;
 import net.runelite.api.events.ChatMessage;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 class PersonalBestTimingTest
 {
+	@Test
+	void recognizesDt2BossKillCountsForDiaryTiming()
+	{
+		assertEquals("Duke Sucellus", PersonalBestService.specialActivityFromKillCount("Your Duke Sucellus kill count is: 4."));
+		assertEquals("Leviathan", PersonalBestService.specialActivityFromKillCount("Your The Leviathan kill count is: 4."));
+		assertEquals("Whisperer", PersonalBestService.specialActivityFromKillCount("Your The Whisperer kill count is: 4."));
+		assertEquals("Vardorvis", PersonalBestService.specialActivityFromKillCount("Your Vardorvis kill count is: 4."));
+		assertNull(PersonalBestService.specialActivityFromKillCount("You have failed Perfect Duke Sucellus."));
+	}
+
+	@ParameterizedTest
+	@CsvSource({
+		"duke-sucellus, Duke Sucellus, Duke Sucellus",
+		"test-vardorvis, Vardorvis, Vardorvis",
+		"whisperer, Whisperer, The Whisperer",
+		"leviathan, Leviathan, The Leviathan"
+	})
+	void capturesDt2DiaryFromKillCountAndFightDuration(String activityId, String boss, String chatBoss) throws Exception
+	{
+		ZweetnekkenModels.PvmDiaryActivity activity = new ZweetnekkenModels.PvmDiaryActivity();
+		activity.id = activityId;
+		activity.kind = "time";
+		activity.sourceActivity = boss;
+		activity.teamSize = 1;
+		ZweetnekkenModels.PvmDiaryTier easy = new ZweetnekkenModels.PvmDiaryTier();
+		easy.target = 120_000L;
+		activity.tiers.add(easy);
+		ZweetnekkenModels.PvmDiaryConfig config = new ZweetnekkenModels.PvmDiaryConfig();
+		config.activities = List.of(activity);
+
+		PersonalBestService service = new PersonalBestService();
+		Player player = (Player) Proxy.newProxyInstance(Player.class.getClassLoader(), new Class<?>[]{Player.class},
+			(proxy, method, args) -> "getName".equals(method.getName()) ? "Test Player" : null);
+		Client client = (Client) Proxy.newProxyInstance(Client.class.getClassLoader(), new Class<?>[]{Client.class},
+			(proxy, method, args) -> "getLocalPlayer".equals(method.getName()) ? player : null);
+		inject(service, "client", client);
+		inject(service, "data", new ZweetnekkenDataService()
+		{
+			@Override public ZweetnekkenModels.PvmDiaryConfig pvmDiaryConfig(String name) { return config; }
+		});
+		inject(service, "parties", new PartyTracker()
+		{
+			@Override public ZweetnekkenModels.Party snapshot(String sourceName, boolean individualAward)
+			{
+				ZweetnekkenModels.Party party = new ZweetnekkenModels.Party();
+				party.detectedPartySize = 1;
+				return party;
+			}
+		});
+
+		List<Object> results = new ArrayList<>();
+		inject(service, "pipeline", new EventPipeline()
+		{
+			@Override public void capture(String type, String key, ZweetnekkenModels.Source source,
+				List<ZweetnekkenModels.Item> items, Map<String, Object> details, ZweetnekkenModels.Party party)
+			{
+				assertEquals("diary", type);
+				assertEquals(boss, source.name);
+				assertEquals(1, party.detectedPartySize);
+				results.add(details.get("pvmDiary"));
+			}
+		});
+
+		service.onChatMessage(gameMessage("Your " + chatBoss + " kill count is: <col=ff0000>227</col>."));
+		service.onChatMessage(gameMessage("Fight duration: <col=ff0000>1:14</col>. Personal best: 0:44"));
+		assertEquals(List.of(Map.of("activityId", activityId, "value", 74_000L)), results);
+	}
+
 	@Test
 	void sendsTheSameDoomDiaryResultForBothCompletionMessages() throws Exception
 	{

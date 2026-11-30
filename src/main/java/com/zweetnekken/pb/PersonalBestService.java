@@ -48,7 +48,7 @@ public class PersonalBestService
 	private static final Pattern RECORD = Pattern.compile("^Fastest (?<descriptor>.+): (?<value>-|[0-9:]+(?:\\.[0-9]+)?)$");
 	private static final Pattern TEAM = Pattern.compile("(\\d+)\\+? player", Pattern.CASE_INSENSITIVE);
 	private static final Pattern SPECIAL_ACTIVITY_KILL_COUNT = Pattern.compile(
-		"^Your (?<boss>TzTok-Jad|TzKal-Zuk|Sol Heredit|(?:The )?Corrupted Gauntlet|Gauntlet) "
+		"^Your (?<boss>Vardorvis|Duke Sucellus|(?:The )?Leviathan|(?:The )?Whisperer|TzTok-Jad|TzKal-Zuk|Sol Heredit|(?:The )?Corrupted Gauntlet|Gauntlet) "
 			+ "(?:kill |completion )?count is: [0-9,]+\\.?$", Pattern.CASE_INSENSITIVE);
 	private static final Pattern SPECIAL_ACTIVITY_COMPLETION = Pattern.compile(
 		"^(?:Congratulations!?\\s*)?(?:You have )?(?:completed|defeated|killed) (?:the )?"
@@ -313,6 +313,10 @@ public class PersonalBestService
 		if (boss.equalsIgnoreCase("TzTok-Jad")) return "TzHaar Fight Cave";
 		if (boss.equalsIgnoreCase("TzKal-Zuk")) return "Inferno";
 		if (boss.equalsIgnoreCase("Sol Heredit")) return "Fortis Colosseum";
+		if (boss.equalsIgnoreCase("Vardorvis")) return "Vardorvis";
+		if (boss.equalsIgnoreCase("Duke Sucellus")) return "Duke Sucellus";
+		if (boss.equalsIgnoreCase("Leviathan") || boss.equalsIgnoreCase("The Leviathan")) return "Leviathan";
+		if (boss.equalsIgnoreCase("Whisperer") || boss.equalsIgnoreCase("The Whisperer")) return "Whisperer";
 		return boss.toLowerCase(Locale.ROOT).contains("corrupted") ? "Corrupted Gauntlet" : "Gauntlet";
 	}
 
@@ -365,6 +369,7 @@ public class PersonalBestService
 	private void captureObservedSoloActivity(String activity, double seconds)
 	{
 		ZweetnekkenModels.PbRecord record = pbRecordFromKey(activity, seconds);
+		record.teamSize = 1;
 		ZweetnekkenModels.Party party = verifiedDiaryParty(record);
 		if (party == null) return;
 		captureObservedDiaryRun(record, record.variant, null, record.activity, "activity", party, true);

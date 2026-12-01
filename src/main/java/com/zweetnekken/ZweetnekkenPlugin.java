@@ -29,9 +29,6 @@ import com.zweetnekken.ui.CollectionLogAutoSync;
 import com.zweetnekken.ui.CollectionLogSyncOverlay;
 import com.zweetnekken.ui.EventAlertOverlay;
 import java.io.IOException;
-import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.image.BufferedImage;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ScheduledExecutorService;
@@ -55,6 +52,7 @@ import net.runelite.client.ui.ClientToolbar;
 import net.runelite.client.ui.NavigationButton;
 import net.runelite.client.ui.overlay.OverlayManager;
 import net.runelite.client.util.Filepath;
+import net.runelite.client.util.ImageUtil;
 
 @Slf4j
 @PluginDescriptor(
@@ -119,7 +117,10 @@ public class ZweetnekkenPlugin extends Plugin
 	@Override protected void startUp()
 	{
 		panel.refreshBanner();
-		navigation = NavigationButton.builder().tooltip("Zweetnekken").icon(loadIcon()).priority(5).panel(panel).build(); toolbar.addNavigation(navigation);
+		navigation = NavigationButton.builder().tooltip("Zweetnekken")
+			.icon(ImageUtil.loadImageResource(ZweetnekkenPlugin.class, "/zn_sidebar.png"))
+			.priority(5).panel(panel).build();
+		toolbar.addNavigation(navigation);
 		panel.setEventPanelVisible(client.getGameState() == GameState.LOGGED_IN);
 		overlayManager.add(eventAlertOverlay);
 		overlayManager.add(bingoEventOverlay);
@@ -226,9 +227,9 @@ public class ZweetnekkenPlugin extends Plugin
 			case "authenticationCode": firstConnectionSyncedAccount = null; data.validate(); updateFeatureActivation(); break;
 			case "animatedBanner": panel.refreshBanner(); break;
 			case "eventAlerts": eventAlerts.resetStateForConfigChange(); break;
-			case "refreshProfile": if (Boolean.parseBoolean(event.getNewValue())) { refreshCurrentPlayer(); if (client.getGameState() == GameState.LOGGED_IN) tileRace.refresh(); resetAction(event.getKey()); } break;
+			case "refreshProfile": if (Boolean.parseBoolean(event.getNewValue())) { refreshCurrentPlayer(true); if (client.getGameState() == GameState.LOGGED_IN) tileRace.refresh(); resetAction(event.getKey()); } break;
 			case "retryOutbox": if (Boolean.parseBoolean(event.getNewValue())) { if (featuresActive) pipeline.retryAll(); resetAction(event.getKey()); } break;
-			case "clearImageCache": if (Boolean.parseBoolean(event.getNewValue())) { panel.invalidateBannerLoads(); resetAction(event.getKey()); imageCache.clear(() -> clientThread.invokeLater(() -> { refreshCurrentPlayer(); panel.refreshBanner(); })); } break;
+			case "clearImageCache": if (Boolean.parseBoolean(event.getNewValue())) { panel.invalidateBannerLoads(); resetAction(event.getKey()); imageCache.clear(() -> clientThread.invokeLater(() -> { refreshCurrentPlayer(false); panel.refreshBanner(); })); } break;
 			default: break;
 		}
 	}
@@ -302,11 +303,11 @@ public class ZweetnekkenPlugin extends Plugin
 		clientThread.invokeLater(progress::syncAll);
 		executor.execute(() -> pbs.syncAll(true));
 	}
-	private void refreshCurrentPlayer()
+	private void refreshCurrentPlayer(boolean forceDiaryRefresh)
 	{
 		String name = currentName();
 		if (name == null || name.isBlank()) return;
-		data.refresh(name);
+		data.refresh(name, forceDiaryRefresh);
 		if (featuresActive)
 		{
 			bingo.refresh();
@@ -315,7 +316,7 @@ public class ZweetnekkenPlugin extends Plugin
 	}
 	private void runScheduledRefresh()
 	{
-		try { refreshCurrentPlayer(); }
+		try { refreshCurrentPlayer(false); }
 		catch (RuntimeException e) { log.error("Unable to refresh Zweetnekken profile and competitions", e); }
 	}
 	private void runScheduledEligibilityRefresh()
@@ -335,17 +336,4 @@ public class ZweetnekkenPlugin extends Plugin
 	}
 	private String currentName() { return client.getLocalPlayer() == null ? null : client.getLocalPlayer().getName(); }
 
-	private BufferedImage loadIcon()
-	{
-		BufferedImage image = new BufferedImage(32, 32, BufferedImage.TYPE_INT_ARGB);
-		Graphics2D g = image.createGraphics();
-		g.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
-		g.setColor(new Color(22, 31, 43));
-		g.fillOval(1, 1, 30, 30);
-		g.setColor(new Color(207, 164, 76));
-		g.setFont(new java.awt.Font("SansSerif", java.awt.Font.BOLD, 22));
-		g.drawString("Z", 7, 24);
-		g.dispose();
-		return image;
-	}
 }

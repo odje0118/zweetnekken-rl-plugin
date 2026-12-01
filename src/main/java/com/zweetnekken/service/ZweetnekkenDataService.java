@@ -8,6 +8,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.inject.Inject;
 import javax.inject.Singleton;
@@ -16,6 +17,7 @@ import javax.inject.Singleton;
 public class ZweetnekkenDataService
 {
 	static final String ZWEETNEKKEN_API_ORIGIN = ZweetnekkenApiClient.ZWEETNEKKEN_API_ORIGIN;
+	private static final long DIARY_ACCESS_RETRY_NANOS = TimeUnit.MINUTES.toNanos(5);
 	// Replace these with the public images shown when authentication is missing or invalid.
 	static final String UNAUTHENTICATED_BOTW_IMAGE_URL = "";
 	static final String UNAUTHENTICATED_SOTW_IMAGE_URL = "";
@@ -30,6 +32,7 @@ public class ZweetnekkenDataService
 	private volatile ZweetnekkenModels.PvmDiaryStatus pvmDiaryStatus;
 	private volatile ZweetnekkenModels.PvmDiaryConfig pvmDiaryConfig;
 	private final AtomicLong diaryRequest = new AtomicLong();
+	private volatile Long diaryAccessDeniedAt;
 	private volatile String pvmDiaryMessage = "Meld aan om je PvM Diary te laden";
 	private volatile ZweetnekkenModels.CompetitionPanels competitionPanels;
 	private volatile BufferedImage profileImage;
@@ -100,6 +103,7 @@ public class ZweetnekkenDataService
 	public void loggedOut()
 	{
 		diaryRequest.incrementAndGet();
+		diaryAccessDeniedAt = null;
 		pvmDiaryConfig = null;
 		requestedPlayerName = null;
 		currentPlayerPluginEligible = false;
@@ -114,8 +118,13 @@ public class ZweetnekkenDataService
 
 	public void refresh(String playerName)
 	{
+		refresh(playerName, true);
+	}
+
+	public void refresh(String playerName, boolean forceDiaryRefresh)
+	{
 		if (playerName == null || playerName.isBlank()) { loggedOut(); return; }
-		refreshProfile(playerName);
+		refreshProfile(playerName, forceDiaryRefresh);
 		api.getCompetitionPanels(panelResult ->
 		{
 			ZweetnekkenModels.CompetitionPanels panels = panelResult.isSuccessful() ? panelResult.value : null;
@@ -145,11 +154,17 @@ public class ZweetnekkenDataService
 	 */
 	public void refreshProfile(String playerName)
 	{
+		refreshProfile(playerName, false);
+	}
+
+	private void refreshProfile(String playerName, boolean forceDiaryRefresh)
+	{
 		if (playerName == null || playerName.isBlank()) { loggedOut(); return; }
 		String requestedName = playerName.trim();
 		if (!samePlayer(requestedPlayerName, requestedName))
 		{
 			diaryRequest.incrementAndGet();
+			diaryAccessDeniedAt = null;
 			pvmDiaryConfig = null;
 			profile = null;
 			profileImage = null;
@@ -178,7 +193,7 @@ public class ZweetnekkenDataService
 					: currentPlayerCanSubmitLoot ? "Profiel geladen" : "Trialist — loot inzenden is niet beschikbaar";
 				if (currentPlayerPluginEligible)
 				{
-					refreshPvmDiary(requestedName);
+					refreshPvmDiary(requestedName, forceDiaryRefresh);
 					loadProfileAvatar(requestedName, profile.member.avatarUrl, image ->
 					{
 						if (samePlayer(requestedPlayerName, requestedName) && image != null) profileImage = image;
@@ -206,6 +221,7 @@ public class ZweetnekkenDataService
 	private void clearPvmDiary()
 	{
 		diaryRequest.incrementAndGet();
+		diaryAccessDeniedAt = null;
 		pvmDiaryConfig = null;
 		pvmDiaryStatus = null;
 		pvmDiaryMessage = "PvM Diary is niet beschikbaar voor dit account";
@@ -213,13 +229,21 @@ public class ZweetnekkenDataService
 
 	public void refreshPvmDiary(String playerName)
 	{
+		refreshPvmDiary(playerName, true);
+	}
+
+	private void refreshPvmDiary(String playerName, boolean force)
+	{
 		if (!currentPlayerPluginEligible || !PvmDiaryCatalogue.sameRsn(requestedPlayerName, playerName)) return;
 		String code = config.authenticationCode();
 		if (code == null || code.isBlank()) return;
+		Long deniedAt = diaryAccessDeniedAt;
+		if (!force && deniedAt != null && System.nanoTime() - deniedAt < DIARY_ACCESS_RETRY_NANOS) return;
 		long request = diaryRequest.incrementAndGet();
 		api.getPvmDiaryConfig(playerName, result ->
 		{
 			if (request != diaryRequest.get() || !PvmDiaryCatalogue.sameRsn(requestedPlayerName, playerName)) return;
+			diaryAccessDeniedAt = result.statusCode == 403 ? System.nanoTime() : null;
 			ZweetnekkenModels.PvmDiaryConfig catalogue = result.value;
 			if (!result.isSuccessful() || !PvmDiaryCatalogue.isActive(catalogue)
 				|| !PvmDiaryCatalogue.allows(catalogue, playerName))

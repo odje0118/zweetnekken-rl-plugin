@@ -23,7 +23,7 @@ public interface ZweetnekkenConfig extends Config
 	@ConfigSection(name = "Eventmeldingen", description = "Aankondigingen van clan-events", position = 3)
 	String EVENT_ALERTS = "eventAlerts";
 
-	@ConfigSection(name = "Bingo-overlay", description = "Overlay voor het actieve bingo-event", position = 4)
+	@ConfigSection(name = "Event-overlay", description = "Overlay voor het actieve event", position = 4)
 	String BINGO_OVERLAY = "bingoOverlay";
 
 	@ConfigItem(keyName = "authenticationCode", name = "Permanente koppelcode",
@@ -51,8 +51,8 @@ public interface ZweetnekkenConfig extends Config
 		section = EVIDENCE, position = 2)
 	default int retentionDays() { return 30; }
 
-	@ConfigItem(keyName = "autoSubmitEnabled", name = "Alles automatisch inzenden",
-		description = "Dien alle soorten bewijs automatisch in na het uploaden",
+	@ConfigItem(keyName = "autoSubmitEnabled", name = "Alles automatisch inzenden (behalve drops)",
+		description = "Dien geschikt bewijs automatisch in na het uploaden. Gewone drops bevestig en verstuur je zelf.",
 		section = EVIDENCE, position = 3)
 	default boolean autoSubmitEnabled() { return true; }
 
@@ -86,13 +86,13 @@ public interface ZweetnekkenConfig extends Config
 		section = EVENT_ALERTS, position = 5)
 	default Color eventAlertColor() { return new Color(0, 130, 235); }
 
-	@ConfigItem(keyName = "bingoOverlayEnabled", name = "Bingo-overlay",
-		description = "Toon de overlay van het actieve bingo-event",
+	@ConfigItem(keyName = "bingoOverlayEnabled", name = "Event-overlay",
+		description = "Toon de overlay van het actieve event",
 		section = BINGO_OVERLAY, position = 0)
 	default boolean bingoOverlayEnabled() { return true; }
 
 	@ConfigItem(keyName = "bingoOverlayScreenshotOnly", name = "Alleen op screenshots",
-		description = "Toon de bingo-overlay alleen op gemaakte bewijsscreenshots",
+		description = "Toon de event-overlay alleen op bewijsscreenshots",
 		section = BINGO_OVERLAY, position = 2)
 	default boolean bingoOverlayScreenshotOnly() { return false; }
 

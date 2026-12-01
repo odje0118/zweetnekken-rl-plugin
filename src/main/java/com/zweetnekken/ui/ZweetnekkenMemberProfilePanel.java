@@ -368,9 +368,20 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 			card.add(messageLabel("Punten en posities zijn niet beschikbaar."));
 			return card;
 		}
-		card.add(statRow("PvM Points", number(standings.pvmPoints), "PvM Position", position(standings.pvmRank), ZweetnekkenTheme.BLUE));
-		card.add(Box.createVerticalStrut(7));
-		card.add(statRow("Clan Points", number(standings.clanPoints), "Clan Position", position(standings.clanRank), ZweetnekkenTheme.GREEN));
+		JPanel stats = new JPanel(new BorderLayout(5, 0));
+		stats.setOpaque(false);
+		stats.setAlignmentX(Component.LEFT_ALIGNMENT);
+		JPanel points = statColumn("PvM-punten", number(standings.pvmPoints), ZweetnekkenTheme.BLUE, SwingConstants.LEFT);
+		points.add(Box.createVerticalStrut(7));
+		points.add(label("Clanpunten", false, MUTED));
+		points.add(label(number(standings.clanPoints), true, ZweetnekkenTheme.GREEN));
+		JPanel ranks = statColumn("PvM-rank", position(standings.pvmRank), ZweetnekkenTheme.BLUE, SwingConstants.LEFT);
+		ranks.add(Box.createVerticalStrut(7));
+		ranks.add(label("Clanrank", false, MUTED));
+		ranks.add(label(position(standings.clanRank), true, ZweetnekkenTheme.GREEN));
+		stats.add(points, BorderLayout.WEST);
+		stats.add(ranks, BorderLayout.EAST);
+		card.add(stats);
 		return card;
 	}
 
@@ -640,21 +651,22 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 	{
 		JPanel row = new JPanel(new BorderLayout(5, 0));
 		row.setOpaque(false);
-		JPanel left = new JPanel();
-		left.setOpaque(false);
-		left.setLayout(new BoxLayout(left, BoxLayout.Y_AXIS));
-		left.add(label(leftLabel, false, MUTED));
-		left.add(label(leftValue, true, valueColor));
-		JPanel right = new JPanel();
-		right.setOpaque(false);
-		right.setLayout(new BoxLayout(right, BoxLayout.Y_AXIS));
+		JPanel right = statColumn(rightLabel, rightValue, valueColor, SwingConstants.RIGHT);
 		right.setAlignmentX(Component.RIGHT_ALIGNMENT);
-		right.add(label(rightLabel, false, MUTED, SwingConstants.RIGHT));
-		right.add(label(rightValue, true, valueColor, SwingConstants.RIGHT));
-		row.add(left, BorderLayout.WEST);
+		row.add(statColumn(leftLabel, leftValue, valueColor, SwingConstants.LEFT), BorderLayout.WEST);
 		row.add(right, BorderLayout.EAST);
 		row.setAlignmentX(Component.LEFT_ALIGNMENT);
 		return row;
+	}
+
+	private static JPanel statColumn(String caption, String value, Color valueColor, int alignment)
+	{
+		JPanel column = new JPanel();
+		column.setOpaque(false);
+		column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
+		column.add(label(caption, false, MUTED, alignment));
+		column.add(label(value, true, valueColor, alignment));
+		return column;
 	}
 
 	private static JLabel label(String text, boolean bold, Color color)

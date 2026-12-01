@@ -40,6 +40,18 @@ class ZweetnekkenMemberSearchPanelTest
 	}
 
 	@Test
+	void sortsDiaryByCompletedTiersThenName()
+	{
+		ZweetnekkenModels.ClanLeaderboardMember alice = member("Alice", 1, 0, 0);
+		ZweetnekkenModels.ClanLeaderboardMember bob = member("Bob", 10_000, 0, 0);
+		ZweetnekkenModels.ClanLeaderboardMember carol = member("Carol", 0, 0, 0);
+		alice.completedDiaryTiers = carol.completedDiaryTiers = 4;
+		List<ZweetnekkenModels.ClanLeaderboardMember> members = Arrays.asList(bob, carol, alice);
+		members.sort(ZweetnekkenMemberSearchPanel.comparator(ZweetnekkenMemberSearchPanel.SortMode.DIARY));
+		assertEquals(Arrays.asList(alice, carol, bob), members);
+	}
+
+	@Test
 	void searchesRuneScapeNamesCaseInsensitively()
 	{
 		ZweetnekkenModels.ClanLeaderboardMember member = member("LogicalHash", 0, 0, 0);

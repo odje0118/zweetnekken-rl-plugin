@@ -169,6 +169,11 @@ public class ZweetnekkenApiClient
 		get("/api/clan/leaderboard", false, ZweetnekkenModels.ClanLeaderboard.class, callback);
 	}
 
+	public void getPvmDiaryLeaderboard(String viewer, ResultCallback<ZweetnekkenModels.ClanLeaderboard> callback)
+	{
+		get("/api/runelite/pvm-diary/leaderboard?viewer=" + encode(viewer), true, ZweetnekkenModels.ClanLeaderboard.class, callback);
+	}
+
 	public void getPvmDiaryConfig(String viewer, ResultCallback<ZweetnekkenModels.PvmDiaryConfig> callback)
 	{
 		Request request = newRequest("/api/runelite/pvm-diary/contract?viewer=" + encode(viewer), true)

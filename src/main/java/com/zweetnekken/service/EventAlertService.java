@@ -31,7 +31,7 @@ import net.runelite.client.chat.QueuedMessage;
 @Singleton
 public class EventAlertService
 {
-	static final int POLL_INTERVAL_TICKS = 10;
+	static final int POLL_INTERVAL_TICKS = 200;
 	static final long OVERLAY_DURATION_MILLIS = 15_000L;
 	private static final int MAX_SEEN_ALERT_KEYS = 300;
 
@@ -67,7 +67,7 @@ public class EventAlertService
 		if (!config.eventAlerts()) return;
 		int currentTick = client.getTickCount();
 		if (lastCheckedTick != -1 && currentTick >= lastCheckedTick
-			&& currentTick - lastCheckedTick <= POLL_INTERVAL_TICKS) return;
+			&& currentTick - lastCheckedTick < POLL_INTERVAL_TICKS) return;
 		if (!requestInFlight.compareAndSet(false, true)) return;
 		lastCheckedTick = currentTick;
 		final int requestGeneration;

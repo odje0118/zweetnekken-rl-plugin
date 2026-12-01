@@ -117,8 +117,10 @@ public class ZweetnekkenPanel extends PluginPanel {
 	private boolean submissionsReloadRequested;
 	private final JLabel banner = new AspectRatioIconLabel();
 	private final JLabel avatar = new JLabel();
-	private final JButton updateCharacter = actionButton("Update Character Model", false);
-	private final JButton recordAnimation = actionButton("Animatie opnemen", false);
+	private final JButton updateCharacter = actionButton("OSRS profielfoto maken", false);
+	private final JButton recordAnimation = actionButton("OSRS animation opnemen", false);
+	private final JButton useDiscordAvatar = actionButton("Discord foto gebruiken", false);
+	private boolean discordAvatarSelected;
 	private final Timer portraitPlayback = new Timer(CharacterPortraitAnimation.FRAME_MILLIS, event -> avatar.repaint());
 	private CharacterPortraitAnimation characterAnimation;
 	private CharacterPortraitAnimation displayedCharacterAnimation;
@@ -147,7 +149,6 @@ public class ZweetnekkenPanel extends PluginPanel {
 	private final CardLayout contentCards = new CardLayout();
 	private final JPanel contentPanel = new JPanel(contentCards);
 	private final java.util.Map<String, JLabel> navigationTabs = new java.util.LinkedHashMap<>();
-	private final JPanel extraSettings = verticalPanel();
 	private boolean botwExpanded;
 	private boolean sotwExpanded;
 	private String activeTab = "Profile";
@@ -219,6 +220,9 @@ public class ZweetnekkenPanel extends PluginPanel {
 			if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) refreshPortraitPlayback();
 		});
 		profile.add(avatar, BorderLayout.WEST);
+		connectionDot.setPreferredSize(new Dimension(10, 10));
+		connectionDot.setVerticalAlignment(SwingConstants.TOP);
+		profile.add(connectionDot, BorderLayout.EAST);
 
 		JPanel text = verticalPanel();
 		text.setOpaque(false);
@@ -226,20 +230,13 @@ public class ZweetnekkenPanel extends PluginPanel {
 		identity.setForeground(Color.WHITE);
 		identity.setOpaque(false);
 		identity.setFont(ZweetnekkenTheme.font(true));
+		identity.setAlignmentX(Component.LEFT_ALIGNMENT);
 		text.add(identity);
 		status.setFont(ZweetnekkenTheme.font(false));
 		status.setOpaque(false);
-
-		connectionDot.setPreferredSize(new Dimension(14, 14));
-		connectionDot.setToolTipText("Niet verbonden");
-		connectionDot.setHorizontalAlignment(SwingConstants.CENTER);
-		connectionDot.setVerticalAlignment(SwingConstants.CENTER);
-		JPanel statusRow = ZweetnekkenTheme.surface(new BorderLayout(4, 0));
-		statusRow.setOpaque(false);
-		statusRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-		statusRow.add(status, BorderLayout.CENTER);
-		statusRow.add(connectionDot, BorderLayout.EAST);
-		text.add(statusRow);
+		status.setAlignmentX(Component.LEFT_ALIGNMENT);
+		text.add(Box.createVerticalStrut(3));
+		text.add(status);
 
 		JPanel profileDetails = new JPanel(new GridBagLayout());
 		profileDetails.setOpaque(false);
@@ -283,46 +280,56 @@ public class ZweetnekkenPanel extends PluginPanel {
 
 	private JPanel buildExtraSettings() {
 		JPanel container = card();
-		container.setAlignmentX(Component.LEFT_ALIGNMENT);
-		container.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
-		container.add(sectionHeading("INSTELLINGEN"));
-		container.add(Box.createVerticalStrut(8));
-		extraSettings.setAlignmentX(Component.LEFT_ALIGNMENT);
-		extraSettings.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-		extraSettings.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 0));
-		extraSettings.setVisible(true);
-		extraSettings.add(sectionHeading("Profiel & uploads"));
-		extraSettings.add(Box.createVerticalStrut(7));
-		JPanel actions = fullWidthVerticalPanel();
-		actions.add(configActionButton("Profiel vernieuwen", "refreshProfile", true));
-		actions.add(blackDivider(6));
-		actions.add(configActionButton("Uploads opnieuw proberen", "retryOutbox", false));
-		actions.add(blackDivider(6));
-		actions.add(configActionButton("Afbeeldingencache wissen", "clearImageCache", false));
-		extraSettings.add(actions);
+		container.setLayout(new FullWidthColumnLayout());
+		container.add(label("Instellingen", true));
+		container.add(Box.createVerticalStrut(10));
+		container.add(sectionHeading("Profiel en uploads"));
+		container.add(Box.createVerticalStrut(6));
+		container.add(configActionButton("Profiel vernieuwen", "refreshProfile", true));
+		container.add(Box.createVerticalStrut(5));
+		container.add(configActionButton("Uploads opnieuw proberen", "retryOutbox", false));
+		container.add(Box.createVerticalStrut(5));
+		container.add(configActionButton("Afbeeldingencache wissen", "clearImageCache", false));
 
-		extraSettings.add(Box.createVerticalStrut(12));
-		extraSettings.add(sectionHeading("Profielfoto"));
-		extraSettings.add(Box.createVerticalStrut(7));
-		JPanel portraitActions = fullWidthVerticalPanel();
-		portraitActions.add(wrappedMuted("Nieuwe portretten worden gedeeld met gekoppelde clanleden."));
-		portraitActions.add(Box.createVerticalStrut(6));
+		container.add(Box.createVerticalStrut(12));
+		JPanel separator = new JPanel();
+		separator.setBackground(ZweetnekkenTheme.BORDER);
+		separator.setPreferredSize(new Dimension(0, 1));
+		container.add(separator);
+		container.add(Box.createVerticalStrut(12));
+		container.add(sectionHeading("Profielfoto"));
+		container.add(Box.createVerticalStrut(5));
+		JLabel portraitHelp = muted("");
+		portraitHelp.setText("<html>Clanleden met de plugin<br>kunnen je profielfoto zien.</html>");
+		container.add(portraitHelp);
+		container.add(Box.createVerticalStrut(8));
+		useDiscordAvatar.setHorizontalAlignment(SwingConstants.LEFT);
+		useDiscordAvatar.addActionListener(e -> {
+			if (portraitKey == null) return;
+			selectDiscordAvatar(true);
+			refreshAvatar();
+			showPortraitStatus("Discord-foto ingesteld", null);
+		});
+		container.add(useDiscordAvatar);
+		container.add(Box.createVerticalStrut(6));
+		updateCharacter.setHorizontalAlignment(SwingConstants.LEFT);
 		updateCharacter.setEnabled(false);
 		updateCharacter.addActionListener(e -> updateCharacterPortrait());
-		portraitActions.add(updateCharacter);
-		portraitActions.add(blackDivider(6));
+		container.add(updateCharacter);
+		container.add(Box.createVerticalStrut(5));
+		recordAnimation.setHorizontalAlignment(SwingConstants.LEFT);
 		recordAnimation.setEnabled(false);
 		recordAnimation.addActionListener(e -> recordCharacterAnimation());
-		portraitActions.add(recordAnimation);
+		container.add(recordAnimation);
+		characterStatus.setBorder(BorderFactory.createEmptyBorder(6, 0, 0, 0));
 		characterStatus.setVisible(false);
-		portraitActions.add(characterStatus);
-		extraSettings.add(portraitActions);
-		container.add(extraSettings);
+		container.add(characterStatus);
 		return container;
 	}
 
 	private JButton configActionButton(String text, String key, boolean primary) {
 		JButton button = actionButton(text, primary);
+		button.setHorizontalAlignment(SwingConstants.LEFT);
 		button.addActionListener(e -> {
 			if ("refreshProfile".equals(key)) memberSearchPanel.refreshLeaderboard();
 			// Always generate a change event, even if an older plugin version left this key
@@ -527,10 +534,11 @@ public class ZweetnekkenPanel extends PluginPanel {
 			identity.setToolTipText(null);
 			identity.setText("<html><b>" + esc(profile.member.name) + "</b><br><span style='color:#ffffff'>"
 					+ esc(rank) + "</span></html>");
-			status.setText("<html><span style='color:#96968c'>Zweetnekken</span></html>");
+			status.setText("Zweetnekken");
 		}
 		refreshCharacterPortrait();
 		updateConnectionDot();
+		memberSearchPanel.setDiaryViewer(data.requestedPlayerName());
 		boolean diaryVisible = data.pvmDiaryConfig() != null;
 		JLabel diaryTab = navigationTabs.get("PvM Diary");
 		if (diaryTab.isVisible() != diaryVisible) {
@@ -587,6 +595,8 @@ public class ZweetnekkenPanel extends PluginPanel {
 		String key = CharacterPortraitService.key(data.requestedPlayerName());
 		if (!java.util.Objects.equals(portraitKey, key)) {
 			portraitKey = key;
+			discordAvatarSelected = key != null && Boolean.parseBoolean(
+				configManager.getConfiguration(ZweetnekkenConfig.GROUP, "discordAvatar." + key));
 			characterPortrait = null;
 			characterAnimation = null;
 			characterStatus.setVisible(false);
@@ -615,10 +625,22 @@ public class ZweetnekkenPanel extends PluginPanel {
 		boolean enabled = characterCaptureAvailable && portraitKey != null && !characterUpdatePending;
 		updateCharacter.setEnabled(enabled);
 		recordAnimation.setEnabled(enabled);
+		useDiscordAvatar.setEnabled(portraitKey != null && !characterUpdatePending && hasDiscordAvatar());
+	}
+
+	private void selectDiscordAvatar(boolean selected) {
+		discordAvatarSelected = selected;
+		configManager.setConfiguration(ZweetnekkenConfig.GROUP, "discordAvatar." + portraitKey, selected);
+	}
+
+	private boolean hasDiscordAvatar() {
+		ZweetnekkenModels.Profile profile = data.profile();
+		return profile != null && profile.member != null && profile.member.avatarUrl != null
+			&& profile.member.avatarUrl.startsWith("/api/clan/member-avatar?");
 	}
 
 	private void refreshPortraitPlayback() {
-		if (characterAnimation != null && avatar.isShowing()) {
+		if (displayedCharacterAnimation != null && avatar.isShowing()) {
 			if (!portraitPlayback.isRunning()) portraitPlayback.start();
 		} else {
 			portraitPlayback.stop();
@@ -626,6 +648,13 @@ public class ZweetnekkenPanel extends PluginPanel {
 	}
 
 	private void refreshAvatar() {
+		if (discordAvatarSelected && hasDiscordAvatar()) {
+			displayedCharacterAnimation = null;
+			displayedCharacterPortrait = null;
+			refreshPortraitPlayback();
+			showProfileAvatar(data.profileImage());
+			return;
+		}
 		if (characterAnimation != displayedCharacterAnimation) {
 			displayedCharacterAnimation = characterAnimation;
 			displayedCharacterPortrait = null;
@@ -649,7 +678,10 @@ public class ZweetnekkenPanel extends PluginPanel {
 
 		displayedCharacterPortrait = null;
 		ZweetnekkenModels.Profile profile = data.profile();
-		BufferedImage image = profile == null || profile.member == null ? null : data.profileImage();
+		showProfileAvatar(profile == null || profile.member == null ? null : data.profileImage());
+	}
+
+	private void showProfileAvatar(BufferedImage image) {
 		avatar.setPreferredSize(new Dimension(36, 36));
 		avatar.setIcon(new ImageIcon(scale(image == null ? placeholderAvatar() : image, 36, 36)));
 	}
@@ -731,16 +763,17 @@ public class ZweetnekkenPanel extends PluginPanel {
 		if (!updateCharacter.isEnabled() || key == null) return;
 		characterUpdatePending = true;
 		refreshPortraitActions();
-		showPortraitStatus("Charactermodel renderen…", null);
+		showPortraitStatus("Profielfoto maken…", null);
 		characterPortraits.update(key).whenComplete((image, error) -> SwingUtilities.invokeLater(() -> {
 			refreshCharacterPortrait();
 			if (!key.equals(portraitKey) || error != null) {
-				finishPortraitUpdate(key, "Characterfoto mislukt", error);
+				finishPortraitUpdate(key, "Profielfoto maken mislukt", error);
 				return;
 			}
 			++portraitLoadGeneration;
 			characterAnimation = null;
 			characterPortrait = image;
+			selectDiscordAvatar(false);
 			refreshAvatar();
 			shareCharacterPortrait(key, false);
 		}));
@@ -751,15 +784,16 @@ public class ZweetnekkenPanel extends PluginPanel {
 		if (!recordAnimation.isEnabled() || key == null) return;
 		characterUpdatePending = true;
 		refreshPortraitActions();
-		showPortraitStatus("Val nu aan om op te nemen…", null);
+		showPortraitStatus("Start een animatie in het spel…", null);
 		characterPortraits.recordAnimation(key).whenComplete((animation, error) -> SwingUtilities.invokeLater(() -> {
 			refreshCharacterPortrait();
 			if (!key.equals(portraitKey) || error != null) {
-				finishPortraitUpdate(key, "Geen opname opgeslagen", error);
+				finishPortraitUpdate(key, "Animatie niet opgeslagen", error);
 				return;
 			}
 			++portraitLoadGeneration;
 			characterAnimation = animation;
+			selectDiscordAvatar(false);
 			refreshAvatar();
 			shareCharacterPortrait(key, true);
 		}));
@@ -912,7 +946,7 @@ public class ZweetnekkenPanel extends PluginPanel {
 			card.add(Box.createVerticalStrut(6));
 		}
 
-		card.add(competitionSectionHeading(finished ? "WINNAARS" : "RANGLIJST", SCORE_COLOR));
+		card.add(competitionSectionHeading(finished ? "WINNAARS" : "LEADERBOARD", SCORE_COLOR));
 		card.add(Box.createVerticalStrut(3));
 		for (int i = 0; i < Math.min(3, leaders.size()); i++) {
 			ZweetnekkenModels.PanelLeader leader = leaders.get(i);
@@ -1438,6 +1472,8 @@ public class ZweetnekkenPanel extends PluginPanel {
 			@Override
 			public void paint(Graphics graphics, javax.swing.JComponent component) {
 				JButton target = (JButton) component;
+				int width = target.getWidth() - 3;
+				int height = target.getHeight() - 3;
 				Graphics2D g = (Graphics2D) graphics.create();
 				g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 				Color background = target.getBackground();
@@ -1446,12 +1482,13 @@ public class ZweetnekkenPanel extends PluginPanel {
 				else if (target.getModel().isRollover())
 					background = TAB_HOVER_BG;
 				g.setColor(background);
-				g.fillRoundRect(0, 0, target.getWidth(), target.getHeight(), 6, 6);
+				g.fillRoundRect(1, 1, width + 1, height + 1, 6, 6);
+				super.paint(graphics, component);
 				Color accent = primary ? GOLD : TEXT_MUTED;
 				g.setColor(new Color(accent.getRed(), accent.getGreen(), accent.getBlue(), 180));
-				g.drawRoundRect(0, 0, target.getWidth() - 1, target.getHeight() - 1, 6, 6);
+				// Keep the full stroke inside Swing's clip, including at fractional display scaling.
+				g.drawRoundRect(1, 1, width, height, 6, 6);
 				g.dispose();
-				super.paint(graphics, component);
 			}
 		});
 		return button;

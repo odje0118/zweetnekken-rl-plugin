@@ -47,6 +47,7 @@ public final class ZweetnekkenModels
 		public int clanRankOrder;
 		public long pvmPoints;
 		public long clanPoints;
+		public int completedDiaryTiers;
 	}
 
 	public static final class Member

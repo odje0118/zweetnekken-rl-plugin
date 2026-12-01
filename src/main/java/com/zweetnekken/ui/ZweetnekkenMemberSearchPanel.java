@@ -35,7 +35,7 @@ final class ZweetnekkenMemberSearchPanel extends JPanel
 {
 	enum SortMode
 	{
-		PVM("PvM-punten"), CLAN("Clanpunten"), RANK("Clanrang");
+		PVM("PvM-punten"), CLAN("Clanpunten"), RANK("Clanrang"), DIARY("PvM Diary");
 		private final String label;
 		SortMode(String label) { this.label = label; }
 		@Override public String toString() { return label; }
@@ -58,6 +58,8 @@ final class ZweetnekkenMemberSearchPanel extends JPanel
 	private List<ZweetnekkenModels.ClanLeaderboardMember> members = new ArrayList<>();
 	private String message = "";
 	private boolean loading;
+	private boolean diaryMode;
+	private String diaryViewer;
 	private long requestGeneration;
 
 	ZweetnekkenMemberSearchPanel(ZweetnekkenApiClient api, Consumer<String> onMemberSelected)
@@ -104,7 +106,11 @@ final class ZweetnekkenMemberSearchPanel extends JPanel
 		});
 		sort.setMaximumSize(new Dimension(Integer.MAX_VALUE, 29));
 		sort.setAlignmentX(Component.LEFT_ALIGNMENT);
-		sort.addActionListener(e -> renderEntries());
+		sort.addActionListener(e ->
+		{
+			if (diaryMode == (sort.getSelectedItem() == SortMode.DIARY)) renderEntries();
+			else refreshLeaderboard();
+		});
 		body.add(sort);
 		body.add(Box.createVerticalStrut(8));
 		JLabel searchLabel = new JLabel("Zoek een lid");
@@ -143,11 +149,19 @@ final class ZweetnekkenMemberSearchPanel extends JPanel
 	void loadLeaderboard()
 	{
 		if (loading) return;
+		diaryMode = sort.getSelectedItem() == SortMode.DIARY;
+		long generation = ++requestGeneration;
+		if (diaryMode && (diaryViewer == null || diaryViewer.isBlank()))
+		{
+			members.clear();
+			message = "Log in voor het PvM Diary-leaderboard.";
+			renderEntries();
+			return;
+		}
 		loading = true;
 		message = "Ranglijst laden…";
-		long generation = ++requestGeneration;
 		renderEntries();
-		api.getClanLeaderboard(result -> SwingUtilities.invokeLater(() ->
+		ZweetnekkenApiClient.ResultCallback<ZweetnekkenModels.ClanLeaderboard> callback = result -> SwingUtilities.invokeLater(() ->
 		{
 			if (generation != requestGeneration) return;
 			loading = false;
@@ -160,12 +174,23 @@ final class ZweetnekkenMemberSearchPanel extends JPanel
 			else
 			{
 				members = new ArrayList<>();
-				message = result.statusCode == 404
+				message = diaryMode && (result.statusCode == 401 || result.statusCode == 403)
+					? "PvM Diary is niet beschikbaar voor dit account."
+					: result.statusCode == 404
 					? "De ranglijst is nog niet beschikbaar op de Zweetnekken-server."
 					: "De ranglijst kon niet worden geladen.";
 			}
 			renderEntries();
-		}));
+		});
+		if (diaryMode) api.getPvmDiaryLeaderboard(diaryViewer, callback);
+		else api.getClanLeaderboard(callback);
+	}
+
+	void setDiaryViewer(String viewer)
+	{
+		if (java.util.Objects.equals(diaryViewer, viewer)) return;
+		diaryViewer = viewer;
+		if (diaryMode) refreshLeaderboard();
 	}
 
 	void refreshLeaderboard()
@@ -212,6 +237,9 @@ final class ZweetnekkenMemberSearchPanel extends JPanel
 
 	static Comparator<ZweetnekkenModels.ClanLeaderboardMember> comparator(SortMode mode)
 	{
+		if (mode == SortMode.DIARY)
+			return Comparator.comparingInt((ZweetnekkenModels.ClanLeaderboardMember m) -> m.completedDiaryTiers).reversed()
+				.thenComparing(m -> m.name, String.CASE_INSENSITIVE_ORDER);
 		if (mode == SortMode.CLAN)
 			return Comparator.comparingLong((ZweetnekkenModels.ClanLeaderboardMember m) -> m.clanPoints).reversed()
 				.thenComparing(m -> m.name, String.CASE_INSENSITIVE_ORDER);
@@ -283,6 +311,7 @@ final class ZweetnekkenMemberSearchPanel extends JPanel
 	private long selectedScore(ZweetnekkenModels.ClanLeaderboardMember member)
 	{
 		SortMode selected = (SortMode) sort.getSelectedItem();
+		if (selected == SortMode.DIARY) return member.completedDiaryTiers;
 		return selected == SortMode.CLAN ? member.clanPoints : selected == SortMode.RANK
 			? rankOrder(member) : member.pvmPoints;
 	}
@@ -291,7 +320,8 @@ final class ZweetnekkenMemberSearchPanel extends JPanel
 	{
 		if (sort.getSelectedItem() == SortMode.RANK)
 			return "";
-		return NumberFormat.getIntegerInstance(Locale.US).format(selectedScore(member));
+		String score = NumberFormat.getIntegerInstance(Locale.US).format(selectedScore(member));
+		return sort.getSelectedItem() == SortMode.DIARY ? score + (member.completedDiaryTiers == 1 ? " tier" : " tiers") : score;
 	}
 
 	static String displayRank(ZweetnekkenModels.ClanLeaderboardMember member)

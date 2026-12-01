@@ -29,6 +29,7 @@ Authenticated requests use `Authorization: Bearer <code>`. Never place `DISCORD_
 | GET | `/api/runelite/bingo` | Active Bingo event and team mapping. Authenticated. |
 | GET | `/api/runelite/bingo/rules` | Server-authoritative Bingo capture rules. Authenticated. |
 | GET | `/api/runelite/pvm-diary/contract?viewer=RSN` | Versioned PvM Diary rollout and catalogue configuration. Authenticated. |
+| GET | `/api/runelite/pvm-diary/leaderboard?viewer=RSN` | One row per eligible clan member with `completedDiaryTiers`, derived from approved Diary evidence and staff tier corrections for the active catalogue. Authenticated and subject to Diary rollout. |
 
 The API intentionally returns an inactive Bingo configuration when no Bingo event is active. The PvM Diary contract/status can return a clear 503/404 while no catalogue/status has been published; a missing source is not treated as a successful sync.
 
@@ -88,7 +89,7 @@ Publish [pvm-diary-config.json](pvm-diary-config.json) as the value of `pvm_diar
 | Selected testers | `"enabled": true, "audience": "testers", "testers": ["Example RSN"]` |
 | All eligible plugin users | `"enabled": true, "audience": "all"` |
 
-Testers are selected by their currently logged-in RuneScape name. Put each eligible alt that should participate on the list. Name matching ignores case and treats underscores as spaces. A missing contract, unsupported version, invalid catalogue, unknown audience, or empty test list keeps the feature hidden. The plugin checks the config when loading the player's roster profile, on the one-minute eligibility refresh, and when using the manual profile refresh.
+Testers are selected by their currently logged-in RuneScape name. Put each eligible alt that should participate on the list. Name matching ignores case and treats underscores as spaces. A missing contract, unsupported version, invalid catalogue, unknown audience, or empty test list keeps the feature hidden. The plugin checks the config when loading the player's roster profile and during eligibility refreshes. An HTTP 403 from the contract endpoint pauses automatic contract checks for five minutes. Login and manual refresh check immediately, and the one-minute clan eligibility check continues independently.
 
 Keep `version` at `1` for this JSON format. Update `catalogueVersion` whenever the catalogue changes. The backend builds progress from reviewed evidence and uses the current catalogue version. Categories and tiers render in JSON order, matching progress by activity ID and tier name. Preserve these identifiers for tiers that keep their meaning. Use milliseconds for `time`, a wave number for `wave`, and omit the target for `completion`. The config supplies names, categories, team sizes, targets, labels, and points. The backend remains authoritative for evidence validation and awards.
 

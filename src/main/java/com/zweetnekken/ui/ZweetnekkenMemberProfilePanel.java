@@ -1,6 +1,8 @@
 package com.zweetnekken.ui;
 
 import com.zweetnekken.model.ZweetnekkenModels;
+import com.zweetnekken.service.CharacterPortraitAnimation;
+import com.zweetnekken.service.CharacterPortraitService;
 import com.zweetnekken.service.ZweetnekkenDataService;
 import java.awt.BorderLayout;
 import java.awt.Color;
@@ -8,12 +10,18 @@ import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.event.HierarchyEvent;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -26,11 +34,17 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.Icon;
+import javax.swing.ImageIcon;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import net.runelite.client.game.ItemManager;
+import net.runelite.client.util.AsyncBufferedImage;
+import net.runelite.client.util.QuantityFormatter;
 
 /** Public roster profile opened from a leaderboard member name. */
 final class ZweetnekkenMemberProfilePanel extends JPanel
@@ -38,10 +52,15 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 	private static final Color GOLD = ZweetnekkenTheme.GOLD;
 	private static final Color MUTED = ZweetnekkenTheme.MUTED;
 	private final ZweetnekkenDataService data;
+	private final ItemManager itemManager;
+	private final CharacterPortraitService characterPortraits;
 	private final Consumer<String> backAction;
 	private final JPanel content = new JPanel();
 	private String memberName;
 	private ZweetnekkenModels.Profile profile;
+	private final JLabel memberAvatar = new JLabel();
+	private final Timer avatarPlayback = new Timer(CharacterPortraitAnimation.FRAME_MILLIS, event -> memberAvatar.repaint());
+	private boolean avatarAnimated;
 	private final List<ZweetnekkenModels.Profile> linkedProfiles = new ArrayList<>();
 	private final Map<String, ZweetnekkenModels.PvmDiaryStatus> diariesByRsn = new HashMap<>();
 	private final Set<String> pendingDiaryRsns = new HashSet<>();
@@ -53,9 +72,12 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 	private long requestGeneration;
 	private String diaryCatalogueVersion;
 
-	ZweetnekkenMemberProfilePanel(ZweetnekkenDataService data, Consumer<String> backAction)
+	ZweetnekkenMemberProfilePanel(ZweetnekkenDataService data, ItemManager itemManager,
+		CharacterPortraitService characterPortraits, Consumer<String> backAction)
 	{
 		this.data = data;
+		this.itemManager = itemManager;
+		this.characterPortraits = characterPortraits;
 		this.backAction = backAction;
 		setLayout(new BorderLayout());
 		setOpaque(false);
@@ -63,6 +85,10 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 		content.setOpaque(false);
 		content.setAlignmentX(Component.LEFT_ALIGNMENT);
 		add(content, BorderLayout.NORTH);
+		memberAvatar.addHierarchyListener(event ->
+		{
+			if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) refreshAvatarPlayback();
+		});
 		render();
 	}
 
@@ -70,6 +96,9 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 	{
 		memberName = name == null ? "" : name.trim();
 		profile = null;
+		memberAvatar.setIcon(null);
+		avatarAnimated = false;
+		refreshAvatarPlayback();
 		linkedProfiles.clear();
 		diariesByRsn.clear();
 		pendingDiaryRsns.clear();
@@ -88,6 +117,7 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 			{
 				profile = result.value;
 				message = "";
+				loadMemberAvatar(generation, profile.member);
 				loadDiaryStatus(generation, profile.member.name);
 				loadLinkedProfiles(generation, profile);
 			}
@@ -100,6 +130,77 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 			}
 			render();
 		}));
+	}
+
+	private void loadMemberAvatar(long generation, ZweetnekkenModels.Member member)
+	{
+		String name = member.name == null ? memberName : member.name;
+		String key = CharacterPortraitService.key(name);
+		if (key == null)
+		{
+			loadRemoteAvatar(generation, name, member.avatarUrl);
+			return;
+		}
+		characterPortraits.loadAnimation(key).whenComplete((animation, error) -> SwingUtilities.invokeLater(() ->
+		{
+			if (generation != requestGeneration) return;
+			if (animation != null)
+			{
+				setMemberAvatar(generation, new ZweetnekkenPanel.CharacterPortraitIcon(animation.frames(), 80, 88), true);
+				return;
+			}
+			characterPortraits.load(key).whenComplete((image, loadError) -> SwingUtilities.invokeLater(() ->
+			{
+				if (generation != requestGeneration) return;
+				if (image == null) loadSharedAvatar(generation, key, name, member.avatarUrl);
+				else setMemberAvatar(generation, new ZweetnekkenPanel.CharacterPortraitIcon(image, 80, 88), false);
+			}));
+		}));
+	}
+
+	private void loadSharedAvatar(long generation, String key, String name, String avatarUrl)
+	{
+		characterPortraits.loadShared(key).whenComplete((portrait, error) -> SwingUtilities.invokeLater(() ->
+		{
+			if (generation != requestGeneration) return;
+			if (portrait == null)
+			{
+				loadRemoteAvatar(generation, name, avatarUrl);
+				return;
+			}
+			setMemberAvatar(generation, new ZweetnekkenPanel.CharacterPortraitIcon(portrait.frames(), 80, 88),
+				portrait.frames().size() > 1);
+		}));
+	}
+
+	private void loadRemoteAvatar(long generation, String name, String avatarUrl)
+	{
+		data.loadProfileAvatar(name, avatarUrl, image -> SwingUtilities.invokeLater(() ->
+		{
+			if (generation != requestGeneration || image == null) return;
+			setMemberAvatar(generation, new ImageIcon(ZweetnekkenPanel.scale(image, 64, 64)), false);
+		}));
+	}
+
+	private void setMemberAvatar(long generation, Icon icon, boolean animated)
+	{
+		if (generation != requestGeneration) return;
+		memberAvatar.setIcon(icon);
+		avatarAnimated = animated;
+		if (diaryViewRsn == null) render();
+		refreshAvatarPlayback();
+	}
+
+	private void refreshAvatarPlayback()
+	{
+		if (avatarAnimated && memberAvatar.isShowing())
+		{
+			if (!avatarPlayback.isRunning()) avatarPlayback.start();
+		}
+		else
+		{
+			avatarPlayback.stop();
+		}
 	}
 
 	private void render()
@@ -134,6 +235,10 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 		}
 
 		content.add(memberCard());
+		content.add(Box.createVerticalStrut(8));
+		content.add(recentItemsCard("Recente drops", profile.recentDrops, true));
+		content.add(Box.createVerticalStrut(8));
+		content.add(recentItemsCard("Recente collection logs", profile.recentCollections, false));
 		content.add(Box.createVerticalStrut(8));
 		if (data.pvmDiaryConfig() != null)
 		{
@@ -232,11 +337,32 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 		ZweetnekkenModels.Standings standings = profile.standings;
 		JPanel card = ZweetnekkenTheme.surface();
 		card.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
-		card.add(label(profile.member.name == null ? memberName : profile.member.name, true, ZweetnekkenTheme.TEXT));
-		card.add(Box.createVerticalStrut(2));
-		card.add(label(standings == null ? "—" : ZweetnekkenMemberSearchPanel.displayRank(
+
+		JPanel heading = new JPanel(new BorderLayout(8, 0));
+		heading.setOpaque(false);
+		heading.setAlignmentX(Component.LEFT_ALIGNMENT);
+		if (memberAvatar.getIcon() != null)
+		{
+			heading.add(memberAvatar, BorderLayout.WEST);
+		}
+
+		JPanel identity = ZweetnekkenPanel.verticalPanel();
+		identity.setOpaque(false);
+		identity.add(label(profile.member.name == null ? memberName : profile.member.name, true, ZweetnekkenTheme.TEXT));
+		identity.add(Box.createVerticalStrut(2));
+		identity.add(label(standings == null ? "—" : ZweetnekkenMemberSearchPanel.displayRank(
 			standings.currentRank, standings.pvmPoints, standings.clanPoints), false, GOLD));
-		card.add(Box.createVerticalStrut(10));
+
+		JPanel details = new JPanel(new GridBagLayout());
+		details.setOpaque(false);
+		GridBagConstraints constraints = new GridBagConstraints();
+		constraints.weightx = 1;
+		constraints.fill = GridBagConstraints.HORIZONTAL;
+		details.add(identity, constraints);
+		heading.add(details, BorderLayout.CENTER);
+		card.add(heading);
+		card.add(Box.createVerticalStrut(8));
+
 		if (standings == null)
 		{
 			card.add(messageLabel("Punten en posities zijn niet beschikbaar."));
@@ -246,6 +372,73 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 		card.add(Box.createVerticalStrut(7));
 		card.add(statRow("Clan Points", number(standings.clanPoints), "Clan Position", position(standings.clanRank), ZweetnekkenTheme.GREEN));
 		return card;
+	}
+
+	private JPanel recentItemsCard(String title, List<ZweetnekkenModels.RecentProfileItem> items, boolean showValue)
+	{
+		JPanel card = ZweetnekkenTheme.surface();
+		card.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+		card.add(label(title, true, ZweetnekkenTheme.TEXT));
+		card.add(Box.createVerticalStrut(6));
+		if (items == null)
+		{
+			card.add(messageLabel("Historie is nog niet beschikbaar."));
+			return card;
+		}
+
+		JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+		row.setOpaque(false);
+		row.setAlignmentX(Component.LEFT_ALIGNMENT);
+		items.stream()
+			.filter(item -> item != null && item.itemId > 0)
+			.sorted(Comparator.comparing(ZweetnekkenMemberProfilePanel::itemTime).reversed())
+			.limit(4)
+			.forEach(item -> row.add(recentItemTile(item, showValue)));
+		if (row.getComponentCount() == 0) card.add(messageLabel("Geen recente items."));
+		else card.add(row);
+		return card;
+	}
+
+	private JPanel recentItemTile(ZweetnekkenModels.RecentProfileItem item, boolean showValue)
+	{
+		JPanel tile = new JPanel(new BorderLayout());
+		tile.setOpaque(false);
+		tile.setPreferredSize(new Dimension(44, showValue ? 49 : 34));
+
+		JLabel icon = new JLabel("", SwingConstants.CENTER);
+		icon.setPreferredSize(new Dimension(36, 32));
+		AsyncBufferedImage image = itemManager.getImage(item.itemId);
+		if (image != null) image.addTo(icon);
+
+		String name = item.itemName == null || item.itemName.isBlank() ? "Item " + item.itemId : item.itemName;
+		String time = formatUpdatedAt(item.occurredAt);
+		String tooltip = Math.max(1, item.quantity) + " × " + name
+			+ (item.source == null || item.source.isBlank() ? "" : " · " + item.source)
+			+ (time.isEmpty() ? "" : " · " + time)
+			+ (!showValue || item.totalValueGp == null ? "" : " · " + number(item.totalValueGp) + " GP");
+		icon.setToolTipText(tooltip);
+		tile.add(icon, BorderLayout.CENTER);
+		if (showValue)
+		{
+			String total = item.totalValueGp == null ? "—" : QuantityFormatter.quantityToStackSize(item.totalValueGp);
+			JLabel price = label(total, false, GOLD, SwingConstants.CENTER);
+			price.setToolTipText(tooltip);
+			tile.add(price, BorderLayout.SOUTH);
+		}
+		return tile;
+	}
+
+	private static Instant itemTime(ZweetnekkenModels.RecentProfileItem item)
+	{
+		if (item.occurredAt == null) return Instant.MIN;
+		try
+		{
+			return OffsetDateTime.parse(item.occurredAt).toInstant();
+		}
+		catch (DateTimeParseException e)
+		{
+			return Instant.MIN;
+		}
 	}
 
 	private JPanel combatAchievementsCard(ZweetnekkenModels.CombatAchievementProgress progress)

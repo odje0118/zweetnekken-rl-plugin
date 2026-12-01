@@ -49,6 +49,16 @@ All writes below require the bearer code and are tied server-side to the Discord
 
 PB, progress and collection-log snapshots are stored idempotently using sync ID and authenticated Discord identity. Combat Achievement and Collection Log snapshots are kept separately for each linked RuneScape name, so each alt has its own profile data. The backend validates that the submitted RSN is listed among that member's synced clan aliases. Do not use client-supplied account IDs as an authorization decision.
 
+## Shared character portraits
+
+`PUT /api/runelite/character-portrait?name=RSN` replaces the portrait for an RSN linked to the authenticated member. The raw body is a transparent 256 × 256 PNG (`image/png`) or a ZIP (`application/zip`) of 2–60 transparent PNGs named `frame-0.png`, `frame-1.png`, and so on. The maximum request body is 8 MiB. Animation frames play at 40 ms intervals.
+
+`GET /api/runelite/character-portrait?name=RSN` returns the shared image or archive to authenticated roster members. It returns 404 when no portrait exists. A private five-minute cache and ETag allow the client to reuse the download.
+
+## Recent profile items
+
+For a linked viewer in the clan roster, the profile route can include `recentDrops` and `recentCollections`. Each list contains up to four items for the requested RSN, newest first. Entries carry `itemId`, `itemName`, `quantity`, `source`, and the event's server-recorded ISO-8601 `occurredAt`. Drop entries can also carry `totalValueGp`. Drops come from approved loot submissions. Collection entries come from submitted collection-log events that have been announced in Discord. An omitted list means history is unavailable to the viewer. An empty list means no matching history was found.
+
 ## Trusted Discord-to-backend configuration
 
 These routes are **server-to-server only** and use `X-Discord-Bot-Token`; they must never be called with a plugin bearer code.

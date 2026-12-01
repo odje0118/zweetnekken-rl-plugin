@@ -16,7 +16,19 @@ public final class ZweetnekkenModels
 		public Standings standings;
 		public CombatAchievementProgress combatAchievements;
 		public CollectionLogProgress collectionLog;
+		public List<RecentProfileItem> recentDrops;
+		public List<RecentProfileItem> recentCollections;
 		public String updatedAt;
+	}
+
+	public static final class RecentProfileItem
+	{
+		public int itemId;
+		public String itemName;
+		public int quantity;
+		public Long totalValueGp;
+		public String source;
+		public String occurredAt;
 	}
 
 	public static final class ClanLeaderboard

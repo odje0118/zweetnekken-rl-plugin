@@ -17,6 +17,7 @@ import com.zweetnekken.pb.PersonalBestService;
 import com.zweetnekken.progress.PlayerProgressService;
 import com.zweetnekken.service.ZweetnekkenDataService;
 import com.zweetnekken.service.BingoService;
+import com.zweetnekken.service.CharacterPortraitService;
 import com.zweetnekken.service.EventAlertService;
 import com.zweetnekken.service.ImageCache;
 import com.zweetnekken.service.PartyTracker;
@@ -40,6 +41,7 @@ import javax.inject.Inject;
 import lombok.extern.slf4j.Slf4j;
 import net.runelite.api.Client;
 import net.runelite.api.GameState;
+import net.runelite.api.events.ClientTick;
 import net.runelite.api.events.GameStateChanged;
 import net.runelite.api.events.GameTick;
 import net.runelite.client.callback.ClientThread;
@@ -82,6 +84,7 @@ public class ZweetnekkenPlugin extends Plugin
 	@Inject private EvidenceStore evidence;
 	@Inject private EventPipeline pipeline;
 	@Inject private ImageCache imageCache;
+	@Inject private CharacterPortraitService characterPortraits;
 	@Inject private PersonalBestService pbs;
 	@Inject private PlayerProgressService progress;
 	@Inject private EventAlertService eventAlerts;
@@ -151,6 +154,7 @@ public class ZweetnekkenPlugin extends Plugin
 
 	@Override protected void shutDown()
 	{
+		characterPortraits.cancelAnimation();
 		if (refreshTask != null) { refreshTask.cancel(false); refreshTask = null; }
 		if (progressTask != null) { progressTask.cancel(false); progressTask = null; }
 		if (eligibilityRefreshTask != null) { eligibilityRefreshTask.cancel(false); eligibilityRefreshTask = null; }
@@ -174,6 +178,10 @@ public class ZweetnekkenPlugin extends Plugin
 	{
 		boolean loggedIn = event.getGameState() == GameState.LOGGED_IN;
 		panel.setEventPanelVisible(loggedIn);
+		if (event.getGameState() == GameState.LOGIN_SCREEN || event.getGameState() == GameState.HOPPING)
+		{
+			characterPortraits.cancelAnimation();
+		}
 		if (event.getGameState() == GameState.LOGIN_SCREEN)
 		{
 			tileRace.clear();
@@ -197,6 +205,11 @@ public class ZweetnekkenPlugin extends Plugin
 			bingo.clear();
 			data.loggedOut();
 		}
+	}
+
+	@Subscribe public void onClientTick(ClientTick event)
+	{
+		characterPortraits.captureAnimationTick();
 	}
 
 	@Subscribe public void onGameTick(GameTick event)

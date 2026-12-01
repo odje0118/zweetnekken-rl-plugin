@@ -85,6 +85,85 @@ public class ZweetnekkenApiClient
 		get("/api/clan/profile?name=" + encode(name), false, ZweetnekkenModels.Profile.class, callback);
 	}
 
+	public void getMemberProfile(String name, ResultCallback<ZweetnekkenModels.Profile> callback)
+	{
+		get("/api/clan/profile?name=" + encode(name), true, ZweetnekkenModels.Profile.class, callback);
+	}
+
+	public static final int MAX_CHARACTER_PORTRAIT_BYTES = 8 * 1024 * 1024;
+
+	public static final class PortraitPayload
+	{
+		public final byte[] bytes;
+		public final boolean animated;
+
+		PortraitPayload(byte[] bytes, boolean animated)
+		{
+			this.bytes = bytes;
+			this.animated = animated;
+		}
+	}
+
+	public void uploadCharacterPortrait(String name, byte[] bytes, boolean animated, ResultCallback<Map> callback)
+	{
+		if (config.authenticationCode() == null || config.authenticationCode().isBlank())
+		{
+			callback.complete(ApiResult.error(401, "Koppel de plugin om je profielfoto te delen."));
+			return;
+		}
+		MediaType type = MediaType.parse(animated ? "application/zip" : "image/png");
+		Request request = newRequest(characterPortraitPath(name), true).put(RequestBody.create(type, bytes)).build();
+		execute(request, Map.class, callback);
+	}
+
+	public void getCharacterPortrait(String name, ResultCallback<PortraitPayload> callback)
+	{
+		if (config.authenticationCode() == null || config.authenticationCode().isBlank())
+		{
+			callback.complete(ApiResult.ok(200, null));
+			return;
+		}
+		http.newCall(newRequest(characterPortraitPath(name), true).get().build()).enqueue(new Callback()
+		{
+			@Override public void onFailure(Call call, IOException e)
+			{
+				callback.complete(ApiResult.error(0, "Geen netwerkverbinding"));
+			}
+
+			@Override public void onResponse(Call call, Response response)
+			{
+				ApiResult<PortraitPayload> result;
+				try (Response ignored = response)
+				{
+					if (!response.isSuccessful() || response.body() == null)
+					{
+						result = ApiResult.error(response.code(), safeError(response.code()));
+					}
+					else
+					{
+						String type = response.header("Content-Type", "");
+						boolean animated = "application/zip".equalsIgnoreCase(type);
+						byte[] bytes = response.body().byteStream().readNBytes(MAX_CHARACTER_PORTRAIT_BYTES + 1);
+						result = bytes.length > 0 && bytes.length <= MAX_CHARACTER_PORTRAIT_BYTES
+							&& (animated || "image/png".equalsIgnoreCase(type))
+							? ApiResult.ok(response.code(), new PortraitPayload(bytes, animated))
+							: ApiResult.error(0, "Ongeldige profielfoto");
+					}
+				}
+				catch (IOException e)
+				{
+					result = ApiResult.error(0, "Kon profielfoto niet downloaden");
+				}
+				callback.complete(result);
+			}
+		});
+	}
+
+	private static String characterPortraitPath(String name)
+	{
+		return "/api/runelite/character-portrait?name=" + encode(name);
+	}
+
 	public void getClanLeaderboard(ResultCallback<ZweetnekkenModels.ClanLeaderboard> callback)
 	{
 		get("/api/clan/leaderboard", false, ZweetnekkenModels.ClanLeaderboard.class, callback);

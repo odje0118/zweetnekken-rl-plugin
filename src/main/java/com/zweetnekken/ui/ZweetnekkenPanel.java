@@ -11,6 +11,8 @@ import com.zweetnekken.evidence.EvidenceStore;
 import com.zweetnekken.model.ZweetnekkenModels;
 import com.zweetnekken.service.ZweetnekkenDataService;
 import com.zweetnekken.service.TileRaceService;
+import com.zweetnekken.service.CharacterPortraitAnimation;
+import com.zweetnekken.service.CharacterPortraitService;
 import com.zweetnekken.service.ImageCache;
 import com.zweetnekken.api.ZweetnekkenApiClient;
 import java.awt.BorderLayout;
@@ -36,6 +38,7 @@ import java.awt.Toolkit;
 import java.awt.Window;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
@@ -69,6 +72,7 @@ import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
+import javax.swing.Timer;
 import net.runelite.client.ui.PluginPanel;
 import net.runelite.client.game.SpriteManager;
 import net.runelite.client.game.ItemManager;
@@ -98,6 +102,7 @@ public class ZweetnekkenPanel extends PluginPanel {
 	};
 	private final ZweetnekkenDataService data;
 	private final ImageCache imageCache;
+	private final CharacterPortraitService characterPortraits;
 	private final EvidenceStore evidence;
 	private final EventPipeline pipeline;
 	private final ZweetnekkenConfig config;
@@ -112,6 +117,18 @@ public class ZweetnekkenPanel extends PluginPanel {
 	private boolean submissionsReloadRequested;
 	private final JLabel banner = new AspectRatioIconLabel();
 	private final JLabel avatar = new JLabel();
+	private final JButton updateCharacter = actionButton("Update Character Model", false);
+	private final JButton recordAnimation = actionButton("Animatie opnemen", false);
+	private final Timer portraitPlayback = new Timer(CharacterPortraitAnimation.FRAME_MILLIS, event -> avatar.repaint());
+	private CharacterPortraitAnimation characterAnimation;
+	private CharacterPortraitAnimation displayedCharacterAnimation;
+	private final JLabel characterStatus = muted("");
+	private String portraitKey;
+	private long portraitLoadGeneration;
+	private BufferedImage characterPortrait;
+	private BufferedImage displayedCharacterPortrait;
+	private boolean characterUpdatePending;
+	private boolean characterCaptureAvailable;
 	private JPanel profileBar;
 	private final JLabel identity = new JLabel("Log in op RuneLite", SwingConstants.LEFT);
 	private final JLabel status = muted("");
@@ -138,10 +155,12 @@ public class ZweetnekkenPanel extends PluginPanel {
 	@Inject
 	public ZweetnekkenPanel(ZweetnekkenDataService data, EvidenceStore evidence, EventPipeline pipeline,
 			ZweetnekkenConfig config, ConfigManager configManager, SpriteManager spriteManager, ItemManager itemManager,
-			ImageCache imageCache, TileRaceService tileRace, ZweetnekkenApiClient api) {
+			ImageCache imageCache, TileRaceService tileRace, ZweetnekkenApiClient api,
+			CharacterPortraitService characterPortraits) {
 		super(false);
 		this.data = data;
 		this.imageCache = imageCache;
+		this.characterPortraits = characterPortraits;
 		this.evidence = evidence;
 		this.pipeline = pipeline;
 		this.config = config;
@@ -151,7 +170,7 @@ public class ZweetnekkenPanel extends PluginPanel {
 		this.tileRace = tileRace;
 		this.eventPanel = new EventPanel(tileRace::currentEvents);
 		this.pvmDiaryPanel = new ZweetnekkenPvmDiaryPanel(data);
-		this.memberProfilePanel = new ZweetnekkenMemberProfilePanel(data, this::returnToLeaderboards);
+		this.memberProfilePanel = new ZweetnekkenMemberProfilePanel(data, itemManager, characterPortraits, this::returnToLeaderboards);
 		this.memberSearchPanel = new ZweetnekkenMemberSearchPanel(api, this::openMemberProfile);
 		submissionFilter.setFont(ZweetnekkenTheme.font(false));
 		submissionFilter.setForeground(ZweetnekkenTheme.TEXT);
@@ -195,6 +214,10 @@ public class ZweetnekkenPanel extends PluginPanel {
 		profile.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
 		avatar.setPreferredSize(new Dimension(36, 36));
 		avatar.setIcon(new ImageIcon(scale(placeholderAvatar(), 36, 36)));
+		avatar.setHorizontalAlignment(SwingConstants.CENTER);
+		avatar.addHierarchyListener(event -> {
+			if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) refreshPortraitPlayback();
+		});
 		profile.add(avatar, BorderLayout.WEST);
 
 		JPanel text = verticalPanel();
@@ -206,14 +229,25 @@ public class ZweetnekkenPanel extends PluginPanel {
 		text.add(identity);
 		status.setFont(ZweetnekkenTheme.font(false));
 		status.setOpaque(false);
-		text.add(status);
-		profile.add(text, BorderLayout.CENTER);
 
 		connectionDot.setPreferredSize(new Dimension(14, 14));
 		connectionDot.setToolTipText("Niet verbonden");
 		connectionDot.setHorizontalAlignment(SwingConstants.CENTER);
 		connectionDot.setVerticalAlignment(SwingConstants.CENTER);
-		profile.add(connectionDot, BorderLayout.EAST);
+		JPanel statusRow = ZweetnekkenTheme.surface(new BorderLayout(4, 0));
+		statusRow.setOpaque(false);
+		statusRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+		statusRow.add(status, BorderLayout.CENTER);
+		statusRow.add(connectionDot, BorderLayout.EAST);
+		text.add(statusRow);
+
+		JPanel profileDetails = new JPanel(new GridBagLayout());
+		profileDetails.setOpaque(false);
+		GridBagConstraints detailsConstraints = new GridBagConstraints();
+		detailsConstraints.weightx = 1;
+		detailsConstraints.fill = GridBagConstraints.HORIZONTAL;
+		profileDetails.add(text, detailsConstraints);
+		profile.add(profileDetails, BorderLayout.CENTER);
 
 		// Compact two-column navigation for the plugin pages.
 		JPanel navigation = fullWidthVerticalPanel();
@@ -261,11 +295,28 @@ public class ZweetnekkenPanel extends PluginPanel {
 		extraSettings.add(Box.createVerticalStrut(7));
 		JPanel actions = fullWidthVerticalPanel();
 		actions.add(configActionButton("Profiel vernieuwen", "refreshProfile", true));
-			actions.add(blackDivider(6));
+		actions.add(blackDivider(6));
 		actions.add(configActionButton("Uploads opnieuw proberen", "retryOutbox", false));
-			actions.add(blackDivider(6));
+		actions.add(blackDivider(6));
 		actions.add(configActionButton("Afbeeldingencache wissen", "clearImageCache", false));
 		extraSettings.add(actions);
+
+		extraSettings.add(Box.createVerticalStrut(12));
+		extraSettings.add(sectionHeading("Profielfoto"));
+		extraSettings.add(Box.createVerticalStrut(7));
+		JPanel portraitActions = fullWidthVerticalPanel();
+		portraitActions.add(wrappedMuted("Nieuwe portretten worden gedeeld met gekoppelde clanleden."));
+		portraitActions.add(Box.createVerticalStrut(6));
+		updateCharacter.setEnabled(false);
+		updateCharacter.addActionListener(e -> updateCharacterPortrait());
+		portraitActions.add(updateCharacter);
+		portraitActions.add(blackDivider(6));
+		recordAnimation.setEnabled(false);
+		recordAnimation.addActionListener(e -> recordCharacterAnimation());
+		portraitActions.add(recordAnimation);
+		characterStatus.setVisible(false);
+		portraitActions.add(characterStatus);
+		extraSettings.add(portraitActions);
 		container.add(extraSettings);
 		return container;
 	}
@@ -409,6 +460,8 @@ public class ZweetnekkenPanel extends PluginPanel {
 	public void setEventPanelVisible(boolean visible) {
 		Runnable update = () -> {
 			eventPanel.setVisible(visible);
+			characterCaptureAvailable = visible;
+			refreshPortraitActions();
 			if (visible) eventPanel.refresh();
 			home.revalidate();
 			home.repaint();
@@ -469,16 +522,14 @@ public class ZweetnekkenPanel extends PluginPanel {
 			identity.setText("Zweetnekken");
 			identity.setToolTipText(data.message());
 			status.setText("<html>" + esc(data.message()) + "</html>");
-			avatar.setIcon(new ImageIcon(scale(placeholderAvatar(), 36, 36)));
 		} else {
 			String rank = profile.standings == null ? "—" : value(profile.standings.currentRank);
 			identity.setToolTipText(null);
 			identity.setText("<html><b>" + esc(profile.member.name) + "</b><br><span style='color:#ffffff'>"
 					+ esc(rank) + "</span></html>");
 			status.setText("<html><span style='color:#96968c'>Zweetnekken</span></html>");
-			avatar.setIcon(new ImageIcon(
-					scale(data.profileImage() == null ? placeholderAvatar() : data.profileImage(), 36, 36)));
 		}
+		refreshCharacterPortrait();
 		updateConnectionDot();
 		boolean diaryVisible = data.pvmDiaryConfig() != null;
 		JLabel diaryTab = navigationTabs.get("PvM Diary");
@@ -530,6 +581,208 @@ public class ZweetnekkenPanel extends PluginPanel {
 		g.fillOval(0, 0, size, size);
 		g.dispose();
 		return img;
+	}
+
+	private void refreshCharacterPortrait() {
+		String key = CharacterPortraitService.key(data.requestedPlayerName());
+		if (!java.util.Objects.equals(portraitKey, key)) {
+			portraitKey = key;
+			characterPortrait = null;
+			characterAnimation = null;
+			characterStatus.setVisible(false);
+			long generation = ++portraitLoadGeneration;
+			if (key != null) {
+				characterPortraits.loadAnimation(key).thenAccept(animation -> SwingUtilities.invokeLater(() -> {
+					if (generation == portraitLoadGeneration && key.equals(CharacterPortraitService.key(data.requestedPlayerName()))) {
+						characterAnimation = animation;
+						refreshAvatar();
+					}
+				}));
+				characterPortraits.load(key).thenAccept(image -> SwingUtilities.invokeLater(() -> {
+					if (generation == portraitLoadGeneration && characterPortrait == null
+							&& key.equals(CharacterPortraitService.key(data.requestedPlayerName()))) {
+						characterPortrait = image;
+						refreshAvatar();
+					}
+				}));
+			}
+		}
+		refreshPortraitActions();
+		refreshAvatar();
+	}
+
+	private void refreshPortraitActions() {
+		boolean enabled = characterCaptureAvailable && portraitKey != null && !characterUpdatePending;
+		updateCharacter.setEnabled(enabled);
+		recordAnimation.setEnabled(enabled);
+	}
+
+	private void refreshPortraitPlayback() {
+		if (characterAnimation != null && avatar.isShowing()) {
+			if (!portraitPlayback.isRunning()) portraitPlayback.start();
+		} else {
+			portraitPlayback.stop();
+		}
+	}
+
+	private void refreshAvatar() {
+		if (characterAnimation != displayedCharacterAnimation) {
+			displayedCharacterAnimation = characterAnimation;
+			displayedCharacterPortrait = null;
+			if (characterAnimation != null) {
+				Icon portrait = new CharacterPortraitIcon(characterAnimation.frames(), 92, 94);
+				avatar.setPreferredSize(new Dimension(portrait.getIconWidth(), portrait.getIconHeight()));
+				avatar.setIcon(portrait);
+			}
+			refreshPortraitPlayback();
+		}
+		if (characterAnimation != null) return;
+		if (characterPortrait != null) {
+			if (characterPortrait != displayedCharacterPortrait) {
+				Icon portrait = new CharacterPortraitIcon(characterPortrait, 92, 94);
+				avatar.setPreferredSize(new Dimension(portrait.getIconWidth(), portrait.getIconHeight()));
+				avatar.setIcon(portrait);
+				displayedCharacterPortrait = characterPortrait;
+			}
+			return;
+		}
+
+		displayedCharacterPortrait = null;
+		ZweetnekkenModels.Profile profile = data.profile();
+		BufferedImage image = profile == null || profile.member == null ? null : data.profileImage();
+		avatar.setPreferredSize(new Dimension(36, 36));
+		avatar.setIcon(new ImageIcon(scale(image == null ? placeholderAvatar() : image, 36, 36)));
+	}
+
+	static final class CharacterPortraitIcon implements Icon {
+		private final List<BufferedImage> frames;
+		private final long start = System.nanoTime();
+		private final int slotWidth;
+		private final int slotHeight;
+		private final int width;
+		private final int height;
+
+		CharacterPortraitIcon(BufferedImage source, int maxWidth, int maxHeight) {
+			this(List.of(source), maxWidth, maxHeight);
+		}
+
+		CharacterPortraitIcon(List<BufferedImage> source, int slotWidth, int slotHeight) {
+			this.slotWidth = slotWidth;
+			this.slotHeight = slotHeight;
+			Rectangle crop = animationBounds(source);
+			frames = new java.util.ArrayList<>(source.size());
+			for (BufferedImage image : source) {
+				frames.add(image.getSubimage(crop.x, crop.y, crop.width, crop.height));
+			}
+			double zoom = Math.min((double) slotWidth / crop.width, (double) slotHeight / crop.height);
+			width = Math.max(1, (int) Math.round(crop.width * zoom));
+			height = Math.max(1, (int) Math.round(crop.height * zoom));
+		}
+
+		// All frames share one coordinate system so the pet and the camera stay fixed.
+		private static Rectangle animationBounds(List<BufferedImage> source) {
+			BufferedImage first = source.get(0);
+			int width = first.getWidth();
+			int height = first.getHeight();
+			int[] pixels = new int[width * height];
+			int left = width;
+			int top = height;
+			int right = -1;
+			int bottom = -1;
+			for (BufferedImage image : source) {
+				image.getRGB(0, 0, width, height, pixels, 0, width);
+				for (int y = 0; y < height; y++) {
+					for (int x = 0; x < width; x++) {
+						if (pixels[y * width + x] >>> 24 == 0) continue;
+						left = Math.min(left, x);
+						top = Math.min(top, y);
+						right = Math.max(right, x);
+						bottom = Math.max(bottom, y);
+					}
+				}
+			}
+			return right < left ? new Rectangle(0, 0, 1, 1)
+				: new Rectangle(left, top, right - left + 1, bottom - top + 1);
+		}
+
+		@Override public int getIconWidth() { return slotWidth; }
+		@Override public int getIconHeight() { return slotHeight; }
+
+		@Override public void paintIcon(Component component, Graphics graphics, int x, int y) {
+			Graphics2D g = (Graphics2D) graphics.create();
+			try {
+				g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+				long elapsed = (System.nanoTime() - start) / 1_000_000;
+				int frameTime = CharacterPortraitAnimation.FRAME_MILLIS;
+				long loopPosition = elapsed % (frames.size() * frameTime + 500);
+				int frame = Math.min(frames.size() - 1, (int) (loopPosition / frameTime));
+				BufferedImage image = frames.get(frame);
+				int imageX = x + (slotWidth - width) / 2;
+				int imageY = y + (slotHeight - height) / 2;
+				g.drawImage(image, imageX, imageY, width, height, component);
+			} finally {
+				g.dispose();
+			}
+		}
+	}
+
+	private void updateCharacterPortrait() {
+		String key = portraitKey;
+		if (!updateCharacter.isEnabled() || key == null) return;
+		characterUpdatePending = true;
+		refreshPortraitActions();
+		showPortraitStatus("Charactermodel renderen…", null);
+		characterPortraits.update(key).whenComplete((image, error) -> SwingUtilities.invokeLater(() -> {
+			refreshCharacterPortrait();
+			if (!key.equals(portraitKey) || error != null) {
+				finishPortraitUpdate(key, "Characterfoto mislukt", error);
+				return;
+			}
+			++portraitLoadGeneration;
+			characterAnimation = null;
+			characterPortrait = image;
+			refreshAvatar();
+			shareCharacterPortrait(key, false);
+		}));
+	}
+
+	private void recordCharacterAnimation() {
+		String key = portraitKey;
+		if (!recordAnimation.isEnabled() || key == null) return;
+		characterUpdatePending = true;
+		refreshPortraitActions();
+		showPortraitStatus("Val nu aan om op te nemen…", null);
+		characterPortraits.recordAnimation(key).whenComplete((animation, error) -> SwingUtilities.invokeLater(() -> {
+			refreshCharacterPortrait();
+			if (!key.equals(portraitKey) || error != null) {
+				finishPortraitUpdate(key, "Geen opname opgeslagen", error);
+				return;
+			}
+			++portraitLoadGeneration;
+			characterAnimation = animation;
+			refreshAvatar();
+			shareCharacterPortrait(key, true);
+		}));
+	}
+
+	private void shareCharacterPortrait(String key, boolean animated) {
+		showPortraitStatus("Profielfoto delen…", null);
+		characterPortraits.share(key, animated).whenComplete((ignored, error) -> SwingUtilities.invokeLater(() ->
+			finishPortraitUpdate(key, error == null ? "Profielfoto gedeeld" : "Alleen lokaal opgeslagen", error)));
+	}
+
+	private void finishPortraitUpdate(String key, String message, Throwable error) {
+		characterUpdatePending = false;
+		refreshCharacterPortrait();
+		if (key.equals(portraitKey)) showPortraitStatus(message, error);
+	}
+
+	private void showPortraitStatus(String message, Throwable error) {
+		characterStatus.setText(message);
+		Throwable cause = error instanceof java.util.concurrent.CompletionException && error.getCause() != null
+			? error.getCause() : error;
+		characterStatus.setToolTipText(cause == null ? null : cause.getMessage());
+		characterStatus.setVisible(true);
 	}
 
 	private void rebuildHome() {
@@ -1915,7 +2168,7 @@ public class ZweetnekkenPanel extends PluginPanel {
 		return value == null ? "" : value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
 	}
 
-	private static BufferedImage scale(BufferedImage image, int maxWidth, int maxHeight) {
+	static BufferedImage scale(BufferedImage image, int maxWidth, int maxHeight) {
 		double factor = Math.min((double) maxWidth / image.getWidth(), (double) maxHeight / image.getHeight());
 		factor = Math.min(1.0, factor);
 		int width = Math.max(1, (int) (image.getWidth() * factor));

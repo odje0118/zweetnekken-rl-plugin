@@ -83,6 +83,7 @@ public class ZweetnekkenDataService
 	public String pvmDiaryMessage() { return pvmDiaryMessage; }
 	public ZweetnekkenModels.CompetitionPanels competitionPanels() { return competitionPanels; }
 	public BufferedImage profileImage() { return profileImage; }
+	public String requestedPlayerName() { return requestedPlayerName; }
 	public BufferedImage botwImage() { return botwImage; }
 	public BufferedImage sotwImage() { return sotwImage; }
 	public BufferedImage unauthenticatedBotwImage() { return unauthenticatedBotwImage; }
@@ -178,17 +179,11 @@ public class ZweetnekkenDataService
 				if (currentPlayerPluginEligible)
 				{
 					refreshPvmDiary(requestedName);
-					String avatarPath = profile.member.avatarUrl;
-					String url = resolveProfileImageUrl(avatarPath);
-					if (url == null) url = resolveProfileImageUrl(profileImagePath(requestedName));
-					if (url != null)
+					loadProfileAvatar(requestedName, profile.member.avatarUrl, image ->
 					{
-						images.loadProfile(requestedName, url, image ->
-						{
-							if (samePlayer(requestedPlayerName, requestedName) && image != null) profileImage = image;
-							notifyListeners();
-						});
-					}
+						if (samePlayer(requestedPlayerName, requestedName) && image != null) profileImage = image;
+						notifyListeners();
+					});
 				}
 				else
 				{
@@ -255,7 +250,14 @@ public class ZweetnekkenDataService
 	public void lookupMemberProfile(String playerName,
 		ZweetnekkenApiClient.ResultCallback<ZweetnekkenModels.Profile> callback)
 	{
-		api.getProfile(playerName, callback);
+		api.getMemberProfile(playerName, callback);
+	}
+
+	public void loadProfileAvatar(String playerName, String avatarPath, java.util.function.Consumer<BufferedImage> callback)
+	{
+		String url = resolveProfileImageUrl(avatarPath);
+		if (url == null) url = resolveProfileImageUrl(profileImagePath(playerName));
+		images.loadProfile(playerName, url, callback);
 	}
 
 	/** Loads a member's public PvM Diary without replacing the logged-in player's own diary state. */

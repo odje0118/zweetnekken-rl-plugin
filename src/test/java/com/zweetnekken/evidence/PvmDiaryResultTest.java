@@ -26,6 +26,22 @@ class PvmDiaryResultTest
 	}
 
 	@Test
+	void canSubmitATimeAlreadyVisibleOnTheClanProfile()
+	{
+		ZweetnekkenModels.PvmDiaryStatus status = new ZweetnekkenModels.PvmDiaryStatus();
+		status.includesObservedTimes = true;
+		ZweetnekkenModels.PvmDiaryActivity solo = new ZweetnekkenModels.PvmDiaryActivity();
+		solo.id = "cox-solo";
+		solo.bestResult = new ZweetnekkenModels.PvmDiaryBestResult();
+		solo.bestResult.value = 1_100_000L;
+		status.activities.add(solo);
+
+		assertTrue(PvmDiaryResult.improvesPublishedResult("cox-solo", 1_100_000L, false, status));
+		solo.approvedBestResult = solo.bestResult;
+		assertFalse(PvmDiaryResult.improvesPublishedResult("cox-solo", 1_100_000L, false, status));
+	}
+
+	@Test
 	void allowsFirstQualifyingTimeWithoutAPublishedBest()
 	{
 		assertTrue(PvmDiaryResult.improvesPublishedResult("cox-solo", 1_200_000L, false, null));

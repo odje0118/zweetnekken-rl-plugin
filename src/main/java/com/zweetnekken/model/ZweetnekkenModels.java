@@ -75,6 +75,7 @@ public final class ZweetnekkenModels
 	public static final class PvmDiaryStatus
 	{
 		public int version;
+		public boolean includesObservedTimes;
 		public String catalogueVersion;
 		public String discordId;
 		public String fetchedAt;
@@ -120,8 +121,20 @@ public final class ZweetnekkenModels
 		public List<PvmDiaryTier> tiers = new ArrayList<>();
 		public long earnedPoints;
 		public PvmDiaryBestResult bestResult;
+		public PvmDiaryBestResult approvedBestResult;
 		public PvmDiaryTier nextTarget;
 		public int pendingCount;
+
+		public long timeSubmissionTarget()
+		{
+			long slowestTarget = 0;
+			for (PvmDiaryTier tier : tiers)
+			{
+				if ("easy".equalsIgnoreCase(tier.tier)) return tier.target;
+				slowestTarget = Math.max(slowestTarget, tier.target);
+			}
+			return slowestTarget;
+		}
 	}
 
 	public static final class PvmDiaryBestResult

@@ -1,6 +1,7 @@
 package com.zweetnekken.service;
 
 import com.zweetnekken.model.ZweetnekkenModels.PvmDiaryActivity;
+import com.zweetnekken.model.ZweetnekkenModels.PvmDiaryBestResult;
 import com.zweetnekken.model.ZweetnekkenModels.PvmDiaryCategory;
 import com.zweetnekken.model.ZweetnekkenModels.PvmDiaryConfig;
 import com.zweetnekken.model.ZweetnekkenModels.PvmDiaryStatus;
@@ -10,6 +11,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PvmDiaryCatalogueTest
@@ -61,6 +63,32 @@ class PvmDiaryCatalogueTest
 		assertEquals(10, view.earnedPoints);
 		assertEquals(60_000L, view.activities.get(0).tiers.get(0).target.longValue());
 		assertFalse(config.activities.get(0).tiers.get(0).completed);
+	}
+
+	@Test
+	void displaysBestObservedTimeWithoutAwardingTierProgress()
+	{
+		PvmDiaryConfig config = catalogue();
+		PvmDiaryStatus view = PvmDiaryCatalogue.view(config, null, id -> 62_340L);
+		assertEquals("1:02.340", view.activities.get(0).bestResult.label);
+		assertFalse(view.activities.get(0).tiers.get(0).completed);
+		assertEquals(0, view.earnedPoints);
+		assertNull(PvmDiaryCatalogue.view(config, null, id -> 60_000L).activities.get(0).bestResult);
+
+		PvmDiaryStatus progress = new PvmDiaryStatus();
+		progress.catalogueVersion = config.catalogueVersion;
+		PvmDiaryActivity published = new PvmDiaryActivity();
+		published.id = "test-solo";
+		published.bestResult = new PvmDiaryBestResult();
+		published.bestResult.value = 59_000L;
+		published.bestResult.label = "0:59";
+		progress.activities.add(published);
+
+		view = PvmDiaryCatalogue.view(config, progress, id -> 62_340L);
+		assertEquals("0:59", view.activities.get(0).bestResult.label);
+		view = PvmDiaryCatalogue.view(config, progress, id -> 58_000L);
+		assertEquals("0:59", view.activities.get(0).bestResult.label);
+		assertEquals("0:59", published.bestResult.label);
 	}
 
 	private static PvmDiaryConfig catalogue()

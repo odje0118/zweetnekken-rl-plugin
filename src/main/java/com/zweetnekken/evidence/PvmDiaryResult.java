@@ -12,9 +12,13 @@ final class PvmDiaryResult
 		if (status != null && status.activities != null)
 		{
 			for (ZweetnekkenModels.PvmDiaryActivity activity : status.activities)
-				if (activity != null && activityId.equals(activity.id) && activity.bestResult != null
-					&& activity.bestResult.value != null && activity.bestResult.value > 0
-					&& !improves(result, activity.bestResult.value, wave)) return false;
+			{
+				if (activity == null || !activityId.equals(activity.id)) continue;
+				ZweetnekkenModels.PvmDiaryBestResult best =
+					status.includesObservedTimes ? activity.approvedBestResult : activity.bestResult;
+				if (best != null && best.value != null && best.value > 0 && !improves(result, best.value, wave))
+					return false;
+			}
 		}
 		return true;
 	}

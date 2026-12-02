@@ -574,7 +574,7 @@ final class ZweetnekkenMemberProfilePanel extends JPanel
 
 	private void renderDiaryCategory(ZweetnekkenModels.PvmDiaryStatus status, String categoryName)
 	{
-		JButton back = diaryBackButton("‹  Alle diaries");
+		JButton back = diaryBackButton("‹  Terug");
 		back.addActionListener(e -> { diaryCategory = null; render(); });
 		content.add(back);
 		content.add(Box.createVerticalStrut(8));

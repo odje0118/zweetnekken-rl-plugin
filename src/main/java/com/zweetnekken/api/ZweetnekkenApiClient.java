@@ -253,6 +253,12 @@ public class ZweetnekkenApiClient
 		postJson(bulk ? "/api/runelite/personal-bests/bulk" : "/api/runelite/personal-bests", request, Map.class, callback);
 	}
 
+	public void syncPvmDiaryBestTime(String player, String activityId, long millis, ResultCallback<Map> callback)
+	{
+		postJson("/api/runelite/pvm-diary/best-time", Map.of("player", player, "activityId", activityId, "value", millis),
+			Map.class, callback);
+	}
+
 	public void syncPlayerProgress(ZweetnekkenModels.PlayerProgressRequest request, ResultCallback<Map> callback)
 	{
 		Runnable send = () -> postJson("/api/runelite/player-progress", request, Map.class, callback);

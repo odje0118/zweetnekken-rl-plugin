@@ -12,12 +12,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import net.runelite.client.config.ConfigManager;
 
 @Singleton
 public class ZweetnekkenDataService
 {
 	static final String ZWEETNEKKEN_API_ORIGIN = ZweetnekkenApiClient.ZWEETNEKKEN_API_ORIGIN;
 	private static final long DIARY_ACCESS_RETRY_NANOS = TimeUnit.MINUTES.toNanos(5);
+	private static final String DIARY_RECORDS_GROUP = "zweetnekkenPvmDiaryRecords";
 	// Replace these with the public images shown when authentication is missing or invalid.
 	static final String UNAUTHENTICATED_BOTW_IMAGE_URL = "";
 	static final String UNAUTHENTICATED_SOTW_IMAGE_URL = "";
@@ -27,6 +29,7 @@ public class ZweetnekkenDataService
 	@Inject private ZweetnekkenConfig config;
 	@Inject private ImageCache images;
 	@Inject private RulesService rules;
+	@Inject private ConfigManager configManager;
 	private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 	private volatile ZweetnekkenModels.Profile profile;
 	private volatile ZweetnekkenModels.PvmDiaryStatus pvmDiaryStatus;
@@ -62,7 +65,44 @@ public class ZweetnekkenDataService
 		ZweetnekkenModels.PvmDiaryConfig catalogue = pvmDiaryConfig();
 		return catalogue != null && PvmDiaryCatalogue.sameRsn(requestedPlayerName, playerName) ? catalogue : null;
 	}
-	public ZweetnekkenModels.PvmDiaryStatus pvmDiaryView() { return pvmDiaryView(pvmDiaryStatus()); }
+	public ZweetnekkenModels.PvmDiaryStatus pvmDiaryView()
+	{
+		return PvmDiaryCatalogue.view(pvmDiaryConfig(), pvmDiaryStatus(), id ->
+			configManager.getRSProfileConfiguration(DIARY_RECORDS_GROUP, id, Long.class));
+	}
+
+	public void recordPvmDiaryTime(ZweetnekkenModels.PvmDiaryActivity definition, long millis)
+	{
+		String activityId = definition.id;
+		String playerName = requestedPlayerName;
+		if (!isPvmDiaryActivityActive(playerName, activityId)) return;
+		long best = millis;
+		if (configManager.getRSProfileKey() != null)
+		{
+			Long previous = configManager.getRSProfileConfiguration(DIARY_RECORDS_GROUP, activityId, Long.class);
+			if (PvmDiaryCatalogue.isDisplayableObservedTime(definition, previous) && previous <= millis) best = previous;
+			else
+			{
+				configManager.setRSProfileConfiguration(DIARY_RECORDS_GROUP, activityId, millis);
+				notifyListeners();
+			}
+		}
+		syncPvmDiaryTime(playerName, activityId, best, pvmDiaryStatus(playerName), true);
+	}
+
+	private void syncPvmDiaryTime(String playerName, String activityId, long bestTime,
+		ZweetnekkenModels.PvmDiaryStatus status, boolean refreshAfterSync)
+	{
+		if (status != null && status.includesObservedTimes && status.activities != null
+			&& status.activities.stream().anyMatch(activity -> activity != null && activityId.equals(activity.id)
+				&& activity.bestResult != null && activity.bestResult.value != null
+				&& activity.bestResult.value > 0 && activity.bestResult.value <= bestTime)) return;
+		api.syncPvmDiaryBestTime(playerName, activityId, bestTime, result ->
+		{
+			if (refreshAfterSync && result.isSuccessful()) refreshPvmDiary(playerName);
+		});
+	}
+
 	public ZweetnekkenModels.PvmDiaryStatus pvmDiaryView(ZweetnekkenModels.PvmDiaryStatus progress)
 	{
 		return PvmDiaryCatalogue.view(pvmDiaryConfig(), progress);
@@ -240,6 +280,7 @@ public class ZweetnekkenDataService
 		Long deniedAt = diaryAccessDeniedAt;
 		if (!force && deniedAt != null && System.nanoTime() - deniedAt < DIARY_ACCESS_RETRY_NANOS) return;
 		long request = diaryRequest.incrementAndGet();
+		String profileKey = configManager.getRSProfileKey();
 		api.getPvmDiaryConfig(playerName, result ->
 		{
 			if (request != diaryRequest.get() || !PvmDiaryCatalogue.sameRsn(requestedPlayerName, playerName)) return;
@@ -266,6 +307,18 @@ public class ZweetnekkenDataService
 					? "Er is nog geen PvM Diary-status gepubliceerd voor dit lid"
 					: "PvM Diary-voortgang is niet beschikbaar voor deze catalogus";
 				notifyListeners();
+				ZweetnekkenModels.PvmDiaryStatus current = pvmDiaryStatus(playerName);
+				if (current != null && current.includesObservedTimes && profileKey != null
+					&& profileKey.equals(configManager.getRSProfileKey()))
+				{
+					for (ZweetnekkenModels.PvmDiaryActivity activity : catalogue.activities)
+					{
+						if (!"time".equals(activity.kind)) continue;
+						Long local = configManager.getRSProfileConfiguration(DIARY_RECORDS_GROUP, activity.id, Long.class);
+						if (PvmDiaryCatalogue.isDisplayableObservedTime(activity, local))
+							syncPvmDiaryTime(playerName, activity.id, local, current, false);
+					}
+				}
 			});
 		});
 	}

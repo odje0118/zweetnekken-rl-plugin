@@ -564,9 +564,16 @@ public class PersonalBestService
 		if (value <= 0) return;
 		boolean completion = "completion".equals(activity.kind);
 		boolean wave = "wave".equals(activity.kind);
-		if ("time".equals(activity.kind) && activity.minimumTimeMillis != null && value < activity.minimumTimeMillis)
-			return;
-		if (!completion && activity.tiers.stream().noneMatch(tier -> wave ? value >= tier.target : value <= tier.target))
+		if ("time".equals(activity.kind))
+		{
+			if (activity.minimumTimeMillis != null && value < activity.minimumTimeMillis) return;
+			if (value > activity.timeSubmissionTarget())
+			{
+				data.recordPvmDiaryTime(activity, value);
+				return;
+			}
+		}
+		if (wave && activity.tiers.stream().noneMatch(tier -> value >= tier.target))
 			return;
 		Object result = completion ? "completion" : value;
 		Map<String, Object> diary = new HashMap<>();

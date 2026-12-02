@@ -1,6 +1,7 @@
 package com.zweetnekken.service;
 
 import com.zweetnekken.model.ZweetnekkenModels.PvmDiaryActivity;
+import com.zweetnekken.model.ZweetnekkenModels.PvmDiaryBestResult;
 import com.zweetnekken.model.ZweetnekkenModels.PvmDiaryCategory;
 import com.zweetnekken.model.ZweetnekkenModels.PvmDiaryConfig;
 import com.zweetnekken.model.ZweetnekkenModels.PvmDiaryStatus;
@@ -10,6 +11,7 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Function;
 
 final class PvmDiaryCatalogue
 {
@@ -60,6 +62,11 @@ final class PvmDiaryCatalogue
 
 	static PvmDiaryStatus view(PvmDiaryConfig config, PvmDiaryStatus progress)
 	{
+		return view(config, progress, id -> null);
+	}
+
+	static PvmDiaryStatus view(PvmDiaryConfig config, PvmDiaryStatus progress, Function<String, Long> localBestTime)
+	{
 		if (config == null) return null;
 		PvmDiaryStatus view = new PvmDiaryStatus();
 		view.catalogueVersion = config.catalogueVersion;
@@ -100,6 +107,21 @@ final class PvmDiaryCatalogue
 					for (PvmDiaryTier tier : previous.tiers)
 						if (tier != null && tier.completed) completed.add(tier.tier);
 			}
+			if ("time".equals(activity.kind))
+			{
+				Long millis = localBestTime.apply(activity.id);
+				if (isDisplayableObservedTime(definition, millis) && (activity.bestResult == null || activity.bestResult.value == null
+					|| activity.bestResult.value <= 0 || millis < activity.bestResult.value))
+				{
+					long seconds = millis / 1000;
+					long fraction = millis % 1000;
+					activity.bestResult = new PvmDiaryBestResult();
+					activity.bestResult.value = millis;
+					activity.bestResult.label = String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
+					if (fraction != 0)
+						activity.bestResult.label += String.format(Locale.ROOT, ".%03d", fraction);
+				}
+			}
 			for (PvmDiaryTier definitionTier : definition.tiers)
 			{
 				PvmDiaryTier tier = new PvmDiaryTier();
@@ -126,6 +148,12 @@ final class PvmDiaryCatalogue
 			view.activities.add(activity);
 		}
 		return view;
+	}
+
+	static boolean isDisplayableObservedTime(PvmDiaryActivity activity, Long millis)
+	{
+		return millis != null && millis > activity.timeSubmissionTarget()
+			&& (activity.minimumTimeMillis == null || millis >= activity.minimumTimeMillis);
 	}
 
 	private static boolean blank(String value) { return value == null || value.isBlank(); }

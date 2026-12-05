@@ -36,7 +36,7 @@ public class ZweetnekkenApiClient
 {
 	public static final String ZWEETNEKKEN_API_ORIGIN = "https://api-production-81001.up.railway.app";
 	private static final Logger log = LoggerFactory.getLogger(ZweetnekkenApiClient.class);
-	public static final String PLUGIN_VERSION = "1.1.45";
+	public static final String PLUGIN_VERSION = "1.2.2";
 	private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
 	private final OkHttpClient http;
 	private final Gson gson;
@@ -207,6 +207,11 @@ public class ZweetnekkenApiClient
 	public void getBingoRules(ResultCallback<ZweetnekkenModels.BingoRules> callback)
 	{
 		get("/api/runelite/bingo/rules", true, ZweetnekkenModels.BingoRules.class, callback);
+	}
+
+	public void getBingoBoard(ResultCallback<ZweetnekkenModels.BingoBoardSnapshot> callback)
+	{
+		get("/api/runelite/bingo-board", true, ZweetnekkenModels.BingoBoardSnapshot.class, callback);
 	}
 
 	public void getEventAlert(ResultCallback<EventAlert> callback)

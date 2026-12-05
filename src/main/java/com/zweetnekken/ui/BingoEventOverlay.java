@@ -42,13 +42,15 @@ public class BingoEventOverlay extends OverlayPanel
 	public Dimension render(Graphics2D graphics)
 	{
 		if (!config.bingoOverlayEnabled() || config.bingoOverlayScreenshotOnly()) return null;
-		ZweetnekkenModels.BingoEvent event = bingo.current();
+		ZweetnekkenModels.BingoEvent board = bingo.boardEvent();
+		ZweetnekkenModels.BingoEvent event = board == null ? bingo.current() : board;
 		if (event == null || !event.active) return null;
 		Color color = config.bingoOverlayTextColor() == null ? Color.WHITE : config.bingoOverlayTextColor();
 		String title = event.eventTitle == null || event.eventTitle.isBlank() ? "Bingo-event" : event.eventTitle;
 		ZweetnekkenModels.BingoTeam team = bingo.currentTeam();
 		String teamName = team == null || team.teamName == null || team.teamName.isBlank()
 			? "Niet toegewezen" : team.teamName;
+		if (board != null) teamName = board.board.teams.get(0).teamName;
 		Player localPlayer = client.getLocalPlayer();
 		String rsn = localPlayer == null || localPlayer.getName() == null || localPlayer.getName().isBlank()
 			? "Niet ingelogd" : localPlayer.getName();

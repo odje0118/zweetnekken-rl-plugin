@@ -5,44 +5,30 @@ import java.util.Collections;
 import java.util.List;
 import java.util.function.Supplier;
 import javax.swing.Box;
-import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import com.zweetnekken.model.ZweetnekkenModels;
 
-/** Reusable collapsible card for displaying the current event supplied by an event source. */
+/** Displays the active event boards on the Event page. */
 final class EventPanel extends JPanel
 {
 	private final Supplier<List<ZweetnekkenModels.EventPanelEvent>> eventSupplier;
 	private final JPanel content = ZweetnekkenPanel.verticalPanel();
-	private final JButton toggle;
-	private boolean expanded = true;
+	private final BingoBoardPanel bingoBoard;
 
-	EventPanel(Supplier<List<ZweetnekkenModels.EventPanelEvent>> eventSupplier)
+	EventPanel(Supplier<List<ZweetnekkenModels.EventPanelEvent>> eventSupplier, BingoBoardPanel bingoBoard)
 	{
 		this.eventSupplier = eventSupplier;
+		this.bingoBoard = bingoBoard;
 		setLayout(new javax.swing.BoxLayout(this, javax.swing.BoxLayout.Y_AXIS));
-		setBackground(ZweetnekkenTheme.SURFACE);
-		setBorder(javax.swing.BorderFactory.createEmptyBorder(10, 12, 10, 12));
+		setOpaque(false);
+		setBorder(javax.swing.BorderFactory.createEmptyBorder(0, 10, 10, 10));
 		setAlignmentX(Component.LEFT_ALIGNMENT);
 
-		toggle = ZweetnekkenPanel.sectionToggleButton("EVENEMENTEN", true);
-		toggle.addActionListener(e -> setExpanded(!expanded));
-		add(toggle);
 		content.setAlignmentX(Component.LEFT_ALIGNMENT);
-		content.setBorder(javax.swing.BorderFactory.createEmptyBorder(7, 0, 0, 0));
 		add(content);
+		add(bingoBoard);
 		refresh();
-	}
-
-	private void setExpanded(boolean value)
-	{
-		expanded = value;
-		content.setVisible(value);
-		toggle.setText((value ? "▾ " : "▸ ") + "EVENEMENTEN");
-		toggle.setToolTipText(value ? "Evenementen inklappen" : "Evenementen uitklappen");
-		revalidate();
-		repaint();
 	}
 
 	void refresh()
@@ -71,7 +57,7 @@ final class EventPanel extends JPanel
 		}
 		else if (events.isEmpty())
 		{
-			content.add(ZweetnekkenPanel.muted("Geen actief evenement"));
+			if (!bingoBoard.isVisible()) content.add(ZweetnekkenPanel.muted("Geen actief evenement"));
 		}
 		else
 		{

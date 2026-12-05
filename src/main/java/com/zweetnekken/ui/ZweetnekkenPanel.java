@@ -11,6 +11,7 @@ import com.zweetnekken.evidence.EvidenceStore;
 import com.zweetnekken.model.ZweetnekkenModels;
 import com.zweetnekken.service.ZweetnekkenDataService;
 import com.zweetnekken.service.TileRaceService;
+import com.zweetnekken.service.BingoService;
 import com.zweetnekken.service.CharacterPortraitAnimation;
 import com.zweetnekken.service.CharacterPortraitService;
 import com.zweetnekken.service.ImageCache;
@@ -137,6 +138,8 @@ public class ZweetnekkenPanel extends PluginPanel {
 	private final JLabel connectionDot = new JLabel();
 	private final JPanel home = fullWidthColumn();
 	private final EventPanel eventPanel;
+	private final BingoBoardPanel bingoBoard;
+	private final BingoService bingo;
 	private final JPanel submissions = verticalPanel();
 	private final JComboBox<String> submissionFilter = new JComboBox<>(
 		new String[] {"Alle", "Loot", "Diary", "PB's", "Overig"});
@@ -157,7 +160,7 @@ public class ZweetnekkenPanel extends PluginPanel {
 	public ZweetnekkenPanel(ZweetnekkenDataService data, EvidenceStore evidence, EventPipeline pipeline,
 			ZweetnekkenConfig config, ConfigManager configManager, SpriteManager spriteManager, ItemManager itemManager,
 			ImageCache imageCache, TileRaceService tileRace, ZweetnekkenApiClient api,
-			CharacterPortraitService characterPortraits) {
+			CharacterPortraitService characterPortraits, BingoService bingo) {
 		super(false);
 		this.data = data;
 		this.imageCache = imageCache;
@@ -168,8 +171,10 @@ public class ZweetnekkenPanel extends PluginPanel {
 		this.configManager = configManager;
 		this.spriteManager = spriteManager;
 		this.itemManager = itemManager;
+		this.bingoBoard = new BingoBoardPanel(itemManager::getImage);
 		this.tileRace = tileRace;
-		this.eventPanel = new EventPanel(tileRace::currentEvents);
+		this.bingo = bingo;
+		this.eventPanel = new EventPanel(tileRace::currentEvents, bingoBoard);
 		this.pvmDiaryPanel = new ZweetnekkenPvmDiaryPanel(data);
 		this.memberProfilePanel = new ZweetnekkenMemberProfilePanel(data, itemManager, characterPortraits, this::returnToLeaderboards);
 		this.memberSearchPanel = new ZweetnekkenMemberSearchPanel(api, this::openMemberProfile);
@@ -269,10 +274,12 @@ public class ZweetnekkenPanel extends PluginPanel {
 		contentPanel.add(scroll(submissions, true), "Submissions");
 		settings.add(buildExtraSettings());
 		contentPanel.add(scroll(settings, true), "Settings");
+		contentPanel.add(scroll(eventPanel, true), "Event");
 		contentCards.show(contentPanel, "Profile");
 
 		add(header, BorderLayout.NORTH);
 		add(contentPanel, BorderLayout.CENTER);
+		bingo.addListener(this::refreshBingoBoard);
 		data.addListener(dataListener);
 		pipeline.addListener(dataListener);
 		refresh();
@@ -344,13 +351,13 @@ public class ZweetnekkenPanel extends PluginPanel {
 		JPanel bar = new JPanel(new GridBagLayout());
 		bar.setOpaque(false);
 		bar.setBorder(BorderFactory.createEmptyBorder(8, 8, 7, 8));
-		String[] names = {"Profile", "Leaderboards", "PvM Diary", "Submissions", "Settings"};
-		String[] labels = {"Profiel", "Leaderboards", "PvM Diary", "Inzendingen", "Instellingen"};
+		String[] names = {"Profile", "Leaderboards", "PvM Diary", "Submissions", "Settings", "Event"};
+		String[] labels = {"Profiel", "Leaderboards", "PvM Diary", "Inzendingen", "Instellingen", "Event"};
 		for (int i = 0; i < names.length; i++)
 		{
 			String name = names[i];
 			JLabel tab = createTabLabel(labels[i], name.equals(activeTab));
-			tab.setVisible(!"PvM Diary".equals(name) || data.pvmDiaryConfig() != null);
+			tab.setVisible(!"Event".equals(name) && (!"PvM Diary".equals(name) || data.pvmDiaryConfig() != null));
 			navigationTabs.put(name, tab);
 			tab.addMouseListener(new MouseAdapter() {
 				@Override public void mouseClicked(MouseEvent e) { switchTab(name); }
@@ -371,11 +378,11 @@ public class ZweetnekkenPanel extends PluginPanel {
 
 	private void layoutNavigationTabs(Container bar) {
 		GridBagLayout layout = (GridBagLayout) bar.getLayout();
-		boolean diaryVisible = navigationTabs.get("PvM Diary").isVisible();
+		int visibleTabs = (int) navigationTabs.values().stream().filter(Component::isVisible).count();
 		int index = 0;
 		for (JLabel tab : navigationTabs.values()) {
 			if (!tab.isVisible()) continue;
-			boolean fullWidth = diaryVisible && index == 4;
+			boolean fullWidth = index == visibleTabs - 1 && index % 2 == 0;
 			boolean left = index % 2 == 0;
 			GridBagConstraints cell = new GridBagConstraints();
 			cell.gridx = index % 2;
@@ -421,6 +428,7 @@ public class ZweetnekkenPanel extends PluginPanel {
 
 	private void switchTab(String tabName) {
 		if ("PvM Diary".equals(tabName) && data.pvmDiaryConfig() == null) return;
+		if ("Event".equals(tabName) && !navigationTabs.get("Event").isVisible()) return;
 		if (activeTab.equals(tabName)) {
 			if ("Leaderboards".equals(tabName)) contentCards.show(contentPanel, "Leaderboards");
 			return;
@@ -464,12 +472,32 @@ public class ZweetnekkenPanel extends PluginPanel {
 
 	private void refreshEventPanel() { eventPanel.refresh(); }
 
+	public void refreshBingoBoard() {
+		if (!SwingUtilities.isEventDispatchThread()) {
+			SwingUtilities.invokeLater(this::refreshBingoBoard);
+			return;
+		}
+		ZweetnekkenModels.BingoEvent event = bingo.boardEvent();
+		ZweetnekkenModels.BingoTeam ownTeam = event == null || event.board == null || event.board.teams.isEmpty()
+			? null : event.board.teams.get(0);
+		boolean eligible = eventPanel.isVisible() && !requiresCompetitionAuthentication(data.connection())
+			&& event != null && event.active && ownTeam != null && ownTeam.teamId != null && !ownTeam.teamId.isBlank();
+		JLabel eventTab = navigationTabs.get("Event");
+		if (eventTab.isVisible() != eligible) {
+			eventTab.setVisible(eligible);
+			layoutNavigationTabs(eventTab.getParent());
+		}
+		if (!eligible && "Event".equals(activeTab)) switchTab("Profile");
+		bingoBoard.refresh(eligible ? event : null, eligible ? ownTeam : null);
+		eventPanel.refresh();
+	}
+
 	public void setEventPanelVisible(boolean visible) {
 		Runnable update = () -> {
 			eventPanel.setVisible(visible);
 			characterCaptureAvailable = visible;
 			refreshPortraitActions();
-			if (visible) eventPanel.refresh();
+			refreshBingoBoard();
 			home.revalidate();
 			home.repaint();
 		};
@@ -524,6 +552,7 @@ public class ZweetnekkenPanel extends PluginPanel {
 	}
 
 	private void refresh() {
+		refreshBingoBoard();
 		ZweetnekkenModels.Profile profile = data.profile();
 		if (profile == null || profile.member == null) {
 			identity.setText("Zweetnekken");
@@ -864,8 +893,6 @@ public class ZweetnekkenPanel extends PluginPanel {
 		home.add(competition("SOTW", competitions == null ? null : competitions.sotw,
 				authRequired ? data.unauthenticatedSotwImage() : data.sotwImage(),
 				standings == null ? null : standings.sotwRank, playerName, sotwExpanded));
-		home.add(blackDivider(8));
-		home.add(eventPanel);
 	}
 
 	private JPanel pvmDiaryOverview()

@@ -28,10 +28,11 @@ Authenticated requests use `Authorization: Bearer <code>`. Never place `DISCORD_
 | GET | `/api/runelite/rules` | Current server-side loot capture rules. |
 | GET | `/api/runelite/bingo` | Active Bingo event and team mapping. Authenticated. |
 | GET | `/api/runelite/bingo/rules` | Server-authoritative Bingo capture rules. Authenticated. |
+| GET | `/api/runelite/bingo-board` | Active dashboard Bingo board with item IDs for icons, the participant's own tile review states, and team score summaries. |
 | GET | `/api/runelite/pvm-diary/contract?viewer=RSN` | Versioned PvM Diary rollout and catalogue configuration. Authenticated. |
 | GET | `/api/runelite/pvm-diary/leaderboard?viewer=RSN` | One row per eligible clan member with `completedDiaryTiers`, derived from approved Diary evidence and staff tier corrections for the active catalogue. Authenticated and subject to Diary rollout. |
 
-The API intentionally returns an inactive Bingo configuration when no Bingo event is active. The PvM Diary contract/status can return a clear 503/404 while no catalogue/status has been published; a missing source is not treated as a successful sync.
+The Bingo endpoints return inactive data when the authenticated Discord account has no team in the corresponding active event. The board endpoint returns `eventId`, `eventTitle`, `teamId`, `teamName`, `codeword`, dimensions and tiles. Each tile has a `tileId`, title, description, accepted and required counts, and an `open`, `pending` or `completed` state. The dashboard Bingo board and Tile Race standings have separate state. The PvM Diary contract/status can return a clear 503/404 while no catalogue/status has been published; a missing source is not treated as a successful sync.
 
 ## Evidence and synchronization
 

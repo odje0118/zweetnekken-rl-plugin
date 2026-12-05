@@ -278,11 +278,107 @@ public final class ZweetnekkenModels
 		public List<Integer> itemIds = new ArrayList<>();
 		public List<Integer> bossIds = new ArrayList<>();
 		public Map<String, BingoTeam> teamsByDiscordId = new LinkedHashMap<>();
+		public BingoBoard board;
 	}
+
+	public static final class BingoBoard
+	{
+		public String boardId;
+		public String codeword;
+		public List<BingoScore> scores;
+		public int columns = 5;
+		public List<BingoTile> tiles = new ArrayList<>();
+		public List<BingoTeam> teams = new ArrayList<>();
+	}
+
+	public static final class BingoTile
+	{
+		public Integer itemId;
+		public String tileId;
+		public String title;
+		public String description;
+		public int eligibleItems;
+		public String countingMode;
+		public List<BingoEligibleDrop> eligibleDrops;
+		public List<BingoTileSubmission> submissions;
+		public List<String> sources;
+		public int target;
+		public int progressScale = 1;
+		public Map<String, Integer> progressByTeamId = new LinkedHashMap<>();
+		public Map<String, Integer> pendingByTeamId = new LinkedHashMap<>();
+	}
+
+	public static final class BingoBoardSnapshot
+	{
+		public boolean active;
+		public String eventId;
+		public String eventTitle;
+		public String teamId;
+		public String teamName;
+		public String codeword;
+		public List<BingoScore> scores;
+		public List<BingoTeam> teams;
+		public int columns;
+		public List<BingoBoardSnapshotTile> tiles;
+	}
+
+	public static final class BingoScore
+	{
+		public String teamName;
+		public int tiles;
+		public int lines;
+		public int points;
+	}
+
+	public static final class BingoBoardSnapshotTile
+	{
+		public Integer itemId;
+		public String tileId;
+		public String title;
+		public String description;
+		public String state;
+		public int accepted;
+		public int required;
+		public int progressScale = 1;
+		public int eligibleItems;
+		public String countingMode;
+		public List<String> sources;
+		public List<BingoEligibleDrop> eligibleDrops;
+		public List<BingoTileSubmission> submissions;
+	}
+
+	public static final class BingoTileSubmission
+	{
+		public String submitter;
+		public boolean approved;
+		public String reviewer;
+		public List<BingoApprovedDrop> items;
+	}
+
+	public static final class BingoEligibleDrop
+	{
+		public String name;
+		public double weight;
+		public boolean approved;
+	}
+
 	public static final class BingoTeam
 	{
 		public String teamId;
 		public String teamName;
+		public List<BingoMember> members;
+	}
+
+	public static final class BingoMember
+	{
+		public String name;
+		public List<BingoApprovedDrop> approvedDrops;
+	}
+
+	public static final class BingoApprovedDrop
+	{
+		public String name;
+		public long quantity;
 	}
 	public static final class BingoRules
 	{

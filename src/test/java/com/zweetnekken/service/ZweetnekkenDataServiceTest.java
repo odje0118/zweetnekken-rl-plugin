@@ -1,12 +1,22 @@
 package com.zweetnekken.service;
 
+import com.google.gson.Gson;
 import com.zweetnekken.ZweetnekkenConfig;
 import com.zweetnekken.api.ZweetnekkenApiClient;
 import com.zweetnekken.model.ZweetnekkenModels;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import net.runelite.api.Client;
+import net.runelite.client.account.SessionManager;
+import net.runelite.client.config.ConfigClient;
+import net.runelite.client.config.ConfigManager;
+import net.runelite.client.config.ProfileManager;
+import net.runelite.client.eventbus.EventBus;
 import okhttp3.OkHttpClient;
 import org.junit.jupiter.api.Test;
 
@@ -47,6 +57,7 @@ class ZweetnekkenDataServiceTest
         };
         setField(service, "config", config);
         setField(service, "api", api);
+        setField(service, "configManager", configManagerWithoutPlayerProfile());
 
         service.refreshProfile("First");
         service.refreshProfile("First");
@@ -63,6 +74,23 @@ class ZweetnekkenDataServiceTest
         service.refreshProfile("Second");
         service.refreshProfile("Second");
         assertEquals(5, diaryCalls[0]);
+    }
+
+    private static ConfigManager configManagerWithoutPlayerProfile() throws ReflectiveOperationException
+    {
+        Constructor<ConfigManager> constructor = ConfigManager.class.getDeclaredConstructor(
+            String.class, ScheduledExecutorService.class, EventBus.class, Client.class, Gson.class,
+            ConfigClient.class, ProfileManager.class, SessionManager.class);
+        constructor.setAccessible(true);
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        try
+        {
+            return constructor.newInstance("test", scheduler, null, null, new Gson(), null, null, null);
+        }
+        finally
+        {
+            scheduler.shutdownNow();
+        }
     }
 
     private static void setField(ZweetnekkenDataService service, String name, Object value) throws ReflectiveOperationException
